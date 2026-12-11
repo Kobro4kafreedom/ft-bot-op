@@ -11,6 +11,7 @@
 //   'stopped' ()                  — вышел по команде
 // Промежуточные шаги пишутся только в лог.
 const EventEmitter = require('events')
+const fs = require('node:fs')
 const mineflayer = require('mineflayer')
 const { CaptchaReader } = require('./captcha')
 const { toPlain, findHover, segments, colorKind } = require('./text')
@@ -70,6 +71,14 @@ class McSession extends EventEmitter {
     this.nextAnarchyAttemptAt = 0
     this.maintenanceRetries = 0
     this.chatHooks = new Set() // временные слушатели чата (ответ на /wanted и т.п.)
+    this.farmEnabled = false
+    if (cfg.farmStateFile) {
+      try {
+        this.farmEnabled = JSON.parse(fs.readFileSync(cfg.farmStateFile, 'utf8')).enabled === true
+      } catch (e) {
+        if (e.code !== 'ENOENT') log('[mc] не удалось прочитать состояние фарма:', e.message)
+      }
+    }
   }
 
   get online () { return !!this.bot }
@@ -92,6 +101,7 @@ class McSession extends EventEmitter {
     this.state = 'connecting'
     this.kickReason = null
     this.stopping = false
+    if (this.farmEnabled && !this.farmTimer) this._scheduleFarm(FARM_INTERVAL)
     this.endHandled = false
     this.loginSent = false
     this.captchaPrompt = false
@@ -206,7 +216,19 @@ class McSession extends EventEmitter {
   }
 
   toggleFarm () {
-    if (this.farmTimer) {
+    const enabled = !this.farmEnabled
+    const file = this.cfg.farmStateFile
+    if (file) {
+      try {
+        fs.writeFileSync(file + '.tmp', JSON.stringify({ enabled }))
+        fs.renameSync(file + '.tmp', file)
+      } catch (e) {
+        log('[mc] не удалось сохранить состояние фарма:', e.message)
+        return '⚠️ Не удалось сохранить состояние фарма.'
+      }
+    }
+    this.farmEnabled = enabled
+    if (!enabled) {
       this._stopFarm()
       return '🔁 Фарм выключен.'
     }
@@ -520,7 +542,7 @@ class McSession extends EventEmitter {
       switch_wait: `перехожу на анархию ${this.switchTarget}`
     }
     const info = { online: !!this.bot, state: this.state, stateName: names[this.state] || this.state, anarchy: this.anarchy }
-    if (this.farmTimer) info.farmEnabled = true
+    if (this.farmEnabled) info.farmEnabled = true
     if (this.bot && this.bot.entity && this.state !== 'connecting') {
       const p = this.bot.entity.position
       info.pos = { x: Math.round(p.x), y: Math.round(p.y), z: Math.round(p.z) }

@@ -8,3 +8,5 @@ filters_tg.json.tmp
 .web-profile/
 telegram_users.json
 telegram_users.json.tmp
+farm_state.json
+farm_state.json.tmp

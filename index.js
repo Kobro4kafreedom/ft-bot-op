@@ -1,3 +1,4 @@
+const path = require('node:path')
 const { log } = require('./src/log')
 require('dotenv').config()
 const { McSession } = require('./src/minecraft')
@@ -22,6 +23,7 @@ const cfg = {
   password: need('MC_PASSWORD'),
   afterHubCommand: env('AFTER_HUB_COMMAND', '/an101'),
   afterAnarchyCommand: env('AFTER_ANARCHY_COMMAND', ''),
+  farmStateFile: path.join(__dirname, 'farm_state.json'),
   histLimit: Number(env('HIST_LIMIT', '2')),
   forwardRegex: env('FORWARD_REGEX', '') ? new RegExp(env('FORWARD_REGEX', ''), 'i') : null
 }
