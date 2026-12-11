@@ -2,7 +2,7 @@ const { test } = require('node:test')
 const assert = require('node:assert/strict')
 const { EventEmitter } = require('node:events')
 const { trapSale } = require('../src/messages')
-const { fillTrapSale, saleMenuMatches } = require('../src/trapSale')
+const { fillTrapSale, saleMenuMatches, auctionScrapSnapshot, verifyTrapSale } = require('../src/trapSale')
 
 function sale (free, count) {
   const trap = count => ({ name: 'netherite_scrap', customName: '{"text":"Трапка"}', count })
@@ -43,7 +43,7 @@ test('sellgui распознаётся по цене и размеру окна'
 
 test('sellgui кладёт по одной «Трапке», возвращает остаток и нажимает галочку', async () => {
   const { window, bot, clicks } = sale(2, 59)
-  assert.deepEqual(await fillTrapSale(bot, window, () => true), { count: 2, remaining: 57 })
+  assert.deepEqual(await fillTrapSale(bot, window, () => true), { count: 2 })
   assert.deepEqual(clicks, [[54, 0], [55, 1], [54, 0], [55, 0], [0, 0], [54, 0], [55, 1], [54, 0], [55, 0], [1, 0], [50, 0]])
   assert.equal(window.slots[54].count, 57)
 })
@@ -67,7 +67,7 @@ test('sellgui выставляет незеритовый лом с любым �
   for (const customName of ['Другое название', undefined]) {
     const { window, bot, clicks } = sale(1, 59)
     window.slots[54] = { name: 'minecraft:netherite_scrap', customName, count: 59 }
-    assert.deepEqual(await fillTrapSale(bot, window, () => true), { count: 1, remaining: 58 })
+    assert.deepEqual(await fillTrapSale(bot, window, () => true), { count: 1 })
     assert.deepEqual(clicks, [[54, 0], [55, 1], [54, 0], [55, 0], [0, 0], [50, 0]])
   }
 })
@@ -97,7 +97,7 @@ test('sellgui сохраняет компоненты предмета при п
     window.acceptClick({ slot, mouseButton: button })
     assert.deepEqual(window.slots[slot].components, [component])
   }
-  assert.deepEqual(await fillTrapSale(bot, window, () => true), { count: 1, remaining: 58 })
+  assert.deepEqual(await fillTrapSale(bot, window, () => true), { count: 1 })
 })
 
 
@@ -115,7 +115,7 @@ test('sellgui распознаёт кнопки ресурс-пака по фи�
   const { window, bot, clicks } = sale(1, 59)
   window.slots[48] = { name: 'paper', count: 1 }
   window.slots[50] = { name: 'paper', count: 1 }
-  assert.deepEqual(await fillTrapSale(bot, window, () => true), { count: 1, remaining: 58 })
+  assert.deepEqual(await fillTrapSale(bot, window, () => true), { count: 1 })
   assert.deepEqual(clicks.at(-1), [50, 0])
 })
 
@@ -131,7 +131,7 @@ test('sellgui переносит в аукцион только одиночны
     }
     await click(slot, button)
   }
-  assert.deepEqual(await fillTrapSale(bot, window, () => true), { count: 2, remaining: 57 })
+  assert.deepEqual(await fillTrapSale(bot, window, () => true), { count: 2 })
 })
 
 test('sellgui не подтверждает продажу, если сервер очистил заполненный слот', async () => {
@@ -151,4 +151,22 @@ test('sellgui не нажимает пустой слот подтвержден
   window.slots[50] = null
   assert.match((await fillTrapSale(bot, window, () => true)).error, /кнопка подтверждения/i)
   assert.equal(clicks.some(([slot]) => slot === 50), false)
+})
+
+
+test('закрытие меню без новых лотов и уменьшения остатка не считается продажей', () => {
+  const snapshot = { lots: 0, inventory: 59 }
+  assert.match(verifyTrapSale(snapshot, snapshot, 45).error, /0 из 45.*59 → 59/)
+  assert.match(verifyTrapSale(snapshot, { lots: 45, inventory: 59 }, 45).error, /не подтверждено/)
+  assert.match(verifyTrapSale(snapshot, { lots: 0, inventory: 14 }, 45).error, /не подтверждено/)
+  assert.deepEqual(verifyTrapSale(snapshot, { lots: 45, inventory: 14 }, 45), { count: 45, remaining: 14 })
+})
+
+test('снимок личного аукциона считает одиночные лоты отдельно от инвентаря', () => {
+  const { window } = sale(45, 59)
+  window.title = { text: 'Аукцион: Kobro4ka_freedom' }
+  window.slots[0] = { name: 'netherite_scrap', count: 1 }
+  window.slots[1] = { name: 'netherite_scrap', count: 2 }
+  assert.deepEqual(auctionScrapSnapshot(window, 'kobro4ka_freedom'), { lots: 1, inventory: 59 })
+  assert.equal(auctionScrapSnapshot(window, 'OtherPlayer'), null)
 })

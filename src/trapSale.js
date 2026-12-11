@@ -37,6 +37,28 @@ function saleMenuMatches (window, price) {
     window.inventoryStart === INVENTORY_START && Array.isArray(window.slots) && window.slots.length >= INVENTORY_END
 }
 
+function auctionScrapSnapshot (window, username) {
+  const title = toPlain(window.title)
+  const owner = /(?:аукцион|auction)\s*:\s*([a-z0-9_]{3,16})(?![a-z0-9_])/i.exec(title)?.[1]
+  if (owner?.toLowerCase() !== username.toLowerCase() || window.inventoryStart !== INVENTORY_START ||
+      !Array.isArray(window.slots) || window.slots.length < INVENTORY_END) return null
+
+  return {
+    lots: window.slots.slice(0, SALE_SLOTS).filter(item => isNetheriteScrap(item) && item.count === 1).length,
+    inventory: window.slots.slice(INVENTORY_START, INVENTORY_END)
+      .reduce((total, item) => total + (isNetheriteScrap(item) ? item.count : 0), 0)
+  }
+}
+
+function verifyTrapSale (before, after, count) {
+  const newLots = after.lots - before.lots
+  const removed = before.inventory - after.inventory
+  if (newLots === count && removed === count) return { count, remaining: after.inventory }
+  return {
+    error: `⚠️ Выставление не подтверждено. Новых одиночных лотов: ${Math.max(0, newLots)} из ${count}. Незеритовый лом в инвентаре: ${before.inventory} → ${after.inventory} шт.`
+  }
+}
+
 const INVALID_SLOTS = '⚠️ Продажа отменена. Не удалось подтвердить корректность заполнения слотов.'
 
 async function fillTrapSale (bot, window, isActive) {
@@ -177,7 +199,6 @@ async function fillTrapSale (bot, window, isActive) {
     return { error: `${INVALID_SLOTS} ${e.message}` }
   }
 
-  const remaining = inventory().reduce((total, item) => total + (isNetheriteScrap(item) ? item.count : 0), 0)
   let timeout
   let onServerClose
   const serverClosed = new Promise(resolve => {
@@ -189,14 +210,14 @@ async function fillTrapSale (bot, window, isActive) {
   })
   try {
     await click(CONFIRM_SLOT, 0)
-    if (await serverClosed) return { count: filled.size, remaining }
+    await serverClosed
   } catch (e) {
     log('[mc] подтверждение продажи:', e.message)
   } finally {
     clearTimeout(timeout)
     bot._client.removeListener('close_window', onServerClose)
   }
-  return { error: '⚠️ Сервер не подтвердил результат продажи. Проверь аукцион перед повтором.' }
+  return { count: filled.size }
 }
 
-module.exports = { saleMenuMatches, fillTrapSale }
+module.exports = { saleMenuMatches, fillTrapSale, auctionScrapSnapshot, verifyTrapSale }

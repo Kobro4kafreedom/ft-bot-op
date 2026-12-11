@@ -18,7 +18,7 @@ const { toPlain, findHover, segments, colorKind } = require('./text')
 const { modCommand } = require('./commands')
 const { Sidebar, renderScoreboard } = require('./scoreboard')
 const { reportMenu, windowPhoto } = require('./reports')
-const { saleMenuMatches, fillTrapSale } = require('./trapSale')
+const { saleMenuMatches, fillTrapSale, auctionScrapSnapshot, verifyTrapSale } = require('./trapSale')
 const { attachProtocolFixes } = require('./mcProtocol')
 const { log } = require('./log')
 const fmt = require('./messages')
@@ -243,7 +243,7 @@ class McSession extends EventEmitter {
     this.farmTimer = setTimeout(() => {
       this._scheduleFarm(FARM_INTERVAL)
       this.farmAwaitingReply = false
-      if (this.state === 'working' && !this.stopping && !this.menuDone && this.bot?._client.state === 'play') {
+      if (this.state === 'working' && !this.stopping && !this.menuDone && !this.trapSaleRunning && this.bot?._client.state === 'play') {
         this.farmAwaitingReply = this._say('/ah resell')
       }
     }, delay)
@@ -281,16 +281,55 @@ class McSession extends EventEmitter {
     }, 'аукциона')
   }
 
-  sellTraps (price) {
+  async sellTraps (price) {
     if (!/^[1-9]\d*$/.test(price) || !Number.isSafeInteger(Number(price))) {
-      return Promise.resolve({ error: 'Укажи целую положительную цену за штуку.' })
+      return { error: 'Укажи целую положительную цену за штуку.' }
     }
     const bot = this.bot
-    if (bot?.currentWindow) return Promise.resolve({ error: 'Сначала закрой открытое игровое меню.' })
-    return this._captureMenu(`/ah sellgui ${price}`, window => {
-      if (!saleMenuMatches(window, price)) return null
-      return isActive => fillTrapSale(bot, window, isActive)
-    }, 'продажи')
+    const username = this.cfg.username
+    if (!bot || this.state !== 'working') return { error: 'Бот ещё не на анархии.' }
+    if (this.trapSaleRunning || this.menuDone) return { error: 'Уже обрабатываю игровое меню. Повтори чуть позже.' }
+    if (bot.currentWindow) return { error: 'Сначала закрой открытое игровое меню.' }
+    if (typeof username !== 'string' || !/^[a-z0-9_]{3,16}$/i.test(username)) return { error: 'Не удалось определить Minecraft-ник бота.' }
+
+    const readAuction = () => this._captureMenu(`/ah ${username}`, window => {
+      const snapshot = auctionScrapSnapshot(window, username)
+      return snapshot ? () => snapshot : null
+    }, 'личного аукциона')
+
+    this.trapSaleRunning = true
+    let serverMessage
+    const onMessage = (message, position) => {
+      const text = String(message).replace(/§./g, '').trim()
+      if (position === 'system' &&
+          /аукцион|лот|выстав|продаж|лимит|предмет|нельзя|не удалось|подождите/i.test(text)) {
+        serverMessage = text.slice(0, 250)
+      }
+    }
+    try {
+      const before = await readAuction()
+      if (before.error) return { error: `⚠️ Продажа отменена: ${before.error} для проверки исходных лотов.` }
+
+      bot.on('messagestr', onMessage)
+      const pending = await this._captureMenu(`/ah sellgui ${price}`, window => {
+        if (!saleMenuMatches(window, price)) return null
+        return isActive => fillTrapSale(bot, window, isActive)
+      }, 'продажи')
+      bot.removeListener('messagestr', onMessage)
+      if (pending.error) return pending
+
+      await new Promise(resolve => setTimeout(resolve, 600))
+      if (this.bot !== bot) return { error: '⚠️ Бот переподключился. Проверь аукцион перед повтором.' }
+      const after = await readAuction()
+      const result = after.error
+        ? { error: `⚠️ Не удалось проверить выставление: ${after.error}. Проверь аукцион перед повтором.` }
+        : verifyTrapSale(before, after, pending.count)
+      if (result.error && serverMessage) result.error += `\nОтвет сервера: ${serverMessage}`
+      return result
+    } finally {
+      bot.removeListener('messagestr', onMessage)
+      this.trapSaleRunning = false
+    }
   }
 
   _captureMenu (command, matchWindow, name) {
