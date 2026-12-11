@@ -1,0 +1,25 @@
+{
+  "name": "funtime-telegram-bot",
+  "version": "0.1.0",
+  "description": "Telegram-бот, который держит твой аккаунт на funtime.su и выполняет команды от твоего имени",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js",
+    "test": "node --test --test-timeout=9000"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@napi-rs/canvas": "^1.1.1",
+    "dotenv": "^16.4.5",
+    "mineflayer": "https://codeload.github.com/PrismarineJS/mineflayer/tar.gz/f2b236a35facc0614e43578a26fd476564a1a1e5",
+    "playwright-core": "^1.65.1",
+    "pngjs": "^7.0.0",
+    "telegraf": "^4.16.3"
+  },
+  "optionalDependencies": {
+    "https-proxy-agent": "^7.0.5",
+    "socks-proxy-agent": "^8.0.4"
+  }
+}

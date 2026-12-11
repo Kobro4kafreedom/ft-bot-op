@@ -1,0 +1,384 @@
+// Основной интерфейс проекта — Telegram.
+const fs = require('fs')
+const path = require('path')
+const { Telegraf, Markup, Input } = require('telegraf')
+const { Panel } = require('./panel')
+const { parseCommand } = require('./commands')
+const fmt = require('./messages')
+const { reportPhotos } = require('./reports')
+const { createWebLogin } = require('./webLogin')
+
+const HELP = [
+  'Команды бота:', '/status — состояние и координаты', '/connect — подключиться', '/quit — отключиться',
+  '/captcha — найти капчу', '/login — повторить авторизацию', '/farm — включить/выключить фарм',
+  '/report menu ник — скриншоты репортов', 'stst — изображение скорборда', 'фильтры — фильтры игрового чата',
+  'wanted ник / hist ник / dupeip ник — проверки игрока',
+  'Бан/варн запрашивают причину; разбан/анварн выполняются сразу.',
+  'Просто отправь ник игрока — откроется карточка с действиями.',
+  'Главный админ: /dash, /tink, /web_status; /grant @username, /revoke @username, /access.',
+  'Помощники получают доступ к карточкам и модерации; действия помощников видит главный админ.'
+].join('\n')
+
+function makeAgent (url) {
+  if (!url) return undefined
+  if (url.startsWith('socks')) {
+    const { SocksProxyAgent } = require('socks-proxy-agent')
+    return new SocksProxyAgent(url)
+  }
+  const { HttpsProxyAgent } = require('https-proxy-agent')
+  return new HttpsProxyAgent(url)
+}
+
+function createTelegram (cfg, mc) {
+  const tg = new Telegraf(cfg.tgToken, { telegram: { agent: makeAgent(cfg.tgProxy) } })
+  const OWNER_FILE = path.join(__dirname, '..', 'owner.json')
+  const ACCESS_FILE = path.join(__dirname, '..', 'access_tg.json')
+  const FILTER_FILE = path.join(__dirname, '..', 'filters_tg.json')
+  const USERS_FILE = path.join(__dirname, '..', 'telegram_users.json')
+  const raw = String(cfg.ownerId).trim()
+  const ownerUsername = raw.startsWith('@') ? raw.slice(1).toLowerCase() : null
+  let owner = ownerUsername ? null : raw
+  if (ownerUsername) {
+    try {
+      const saved = JSON.parse(fs.readFileSync(OWNER_FILE, 'utf8'))
+      if (saved.username === ownerUsername && saved.id) owner = String(saved.id)
+    } catch (_) {}
+  }
+  let helpers = []
+  let webUsers = new Set()
+  let knownUsers = {}
+  try {
+    const saved = JSON.parse(fs.readFileSync(USERS_FILE, 'utf8'))
+    if (saved && typeof saved === 'object' && !Array.isArray(saved)) knownUsers = saved
+  } catch (_) {}
+  try {
+    const a = JSON.parse(fs.readFileSync(ACCESS_FILE, 'utf8'))
+    helpers = Array.isArray(a.users) ? a.users : []
+    webUsers = new Set(Array.isArray(a.webUsers) ? a.webUsers.map(String) : [])
+  } catch (_) {}
+  try {
+    const saved = JSON.parse(fs.readFileSync(FILTER_FILE, 'utf8'))
+    if (Array.isArray(saved)) mc.chatFilters = saved.filter(x => typeof x === 'string' && x.trim())
+  } catch (_) {}
+  const saveAccess = () => {
+    const tmp = ACCESS_FILE + '.tmp'
+    fs.writeFileSync(tmp, JSON.stringify({ users: helpers, webUsers: [...webUsers] }, null, 2))
+    fs.renameSync(tmp, ACCESS_FILE)
+  }
+  const saveUsers = () => {
+    const tmp = USERS_FILE + '.tmp'
+    fs.writeFileSync(tmp, JSON.stringify(knownUsers, null, 2))
+    fs.renameSync(tmp, USERS_FILE)
+  }
+  const saveFilters = () => {
+    const tmp = FILTER_FILE + '.tmp'
+    fs.writeFileSync(tmp, JSON.stringify(mc.chatFilters || [], null, 2))
+    fs.renameSync(tmp, FILTER_FILE)
+  }
+  const isOwner = id => String(id) === String(owner)
+  const helperOf = id => helpers.find(x => String(x.id) === String(id))
+  const userByUsername = username => {
+    const key = String(username || '').replace(/^@/, '').toLowerCase()
+    if (!key) return null
+    const entry = Object.values(knownUsers).find(x => String(x.username || '').toLowerCase() === key)
+    return entry || helpers.find(x => String(x.username || '').toLowerCase() === key) || null
+  }
+  const resolveTarget = who => {
+    const value = String(who || '').trim()
+    if (/^\d{5,15}$/.test(value)) return { id: value, username: knownUsers[value]?.username || null }
+    const user = userByUsername(value)
+    return user ? { id: String(user.id), username: user.username || null } : null
+  }
+  const canUseWeb = id => isOwner(id) || webUsers.has(String(id))
+  const pending = []
+  const deliver = fn => {
+    if (owner) return fn(owner).catch(e => console.error('[tg] send:', e.message))
+    pending.push(fn)
+    if (pending.length > 30) pending.shift()
+    return Promise.resolve()
+  }
+  const send = (text, extra) => deliver(id => tg.telegram.sendMessage(id, text, extra))
+  const webLogin = createWebLogin(cfg)
+  const panels = new Map()
+  const ref = (chat, message) => ({ chat: String(chat), id: message.message_id, cmid: message.message_id, peer: String(chat) })
+  const keyboard = buttons => {
+    if (!buttons?.length) return undefined
+    const rows = buttons.map(row => (Array.isArray(row) ? row : [row]).map(b => Markup.button.callback(b.label, b.data)))
+    return Markup.inlineKeyboard(rows)
+  }
+  const uiFor = userId => ({
+    reportsOnly: !isOwner(userId) && !helperOf(userId),
+    sendCard: async (text, buttons = []) => {
+      const m = await tg.telegram.sendMessage(userId, text, keyboard(buttons))
+      return ref(userId, m)
+    },
+    editCard: async (r, text, buttons = []) => {
+      try {
+        await tg.telegram.editMessageText(r.chat, r.id, undefined, text, keyboard(buttons))
+      } catch (e) {
+        if (!/message is not modified/i.test(e.message)) throw e
+      }
+    },
+    deleteCard: r => tg.telegram.deleteMessage(r.chat, r.id),
+    deleteUserMessage: r => tg.telegram.deleteMessage(r.chat, r.id),
+    sendReportImages: async (menu, active, onSent) => {
+      if (!active()) return
+      const photos = reportPhotos(menu, 10)
+      for (let i = 0; i < photos.length; i += 10) {
+        if (!active()) return
+        const media = await Promise.all(photos.slice(i, i + 10).map(async (p, j) => ({
+          type: 'photo', media: Input.fromBuffer(p.toBuffer('image/png'), `report-${i + j + 1}.png`),
+          ...(i === 0 && j === 0 ? { caption: `📕 Репорты на игрока ${menu.nick}` } : {})
+        })))
+        const sent = await tg.telegram.sendMediaGroup(userId, media)
+        for (const m of sent) await onSent(ref(userId, m))
+      }
+    }
+  })
+  function panelFor (id) {
+    if (!panels.has(String(id))) {
+      panels.set(String(id), new Panel(mc, uiFor(id), {
+        notify: isOwner(id) ? null : text => send(`👤 Действие помощника ${helperOf(id)?.name || id}:\n${text}`)
+      }))
+    }
+    return panels.get(String(id))
+  }
+
+  // Bind owner securely; an @username is only used to verify the first /start.
+  tg.use(async (ctx, next) => {
+    if (!ctx.from) return
+    const id = String(ctx.from.id)
+    const username = String(ctx.from.username || '').replace(/^@/, '').toLowerCase() || null
+    knownUsers[id] = { id, username, firstName: ctx.from.first_name || '' }
+    const helperRecord = helperOf(id)
+    if (helperRecord) { helperRecord.username = username; helperRecord.name = username ? `@${username}` : (ctx.from.first_name || id) }
+    saveUsers()
+    if (!owner) {
+      if (!ownerUsername || String(ctx.from.username || '').toLowerCase() !== ownerUsername) return
+      owner = id
+      try { fs.writeFileSync(OWNER_FILE, JSON.stringify({ username: ownerUsername, id })) } catch (e) { console.error('[tg] owner save:', e.message) }
+      for (const fn of pending.splice(0)) await fn(owner).catch(e => console.error('[tg] send:', e.message))
+    }
+    if (!isOwner(id) && !helperOf(id)) {
+      // /start is accepted from a newly granted helper so the bot can message them.
+      if (ctx.message?.text?.split(' ')[0] === '/start') return ctx.reply('Профиль зарегистрирован. Доступ пока не выдан. Попроси администратора добавить тебя командой /grant @твой_тег.')
+      return
+    }
+    return next()
+  })
+
+  tg.start(ctx => ctx.reply(HELP))
+  tg.command('help', ctx => ctx.reply(HELP))
+  tg.command('status', ctx => isOwner(ctx.from.id) ? ctx.reply(mc.statusText()) : undefined)
+  tg.command('farm', ctx => isOwner(ctx.from.id) ? ctx.reply(mc.toggleFarm()) : undefined)
+  tg.command('connect', ctx => isOwner(ctx.from.id) ? ctx.reply(mc.start() ? 'Подключаюсь…' : 'Я уже на сервере.') : undefined)
+  tg.command('quit', ctx => isOwner(ctx.from.id) ? ctx.reply(mc.stop() ? 'Выхожу с сервера…' : 'Я и так не на сервере.') : undefined)
+  tg.command('captcha', ctx => {
+    if (!isOwner(ctx.from.id)) return
+    if (!mc.online) return ctx.reply('Бот не на сервере. Нажми /connect')
+    mc.findCaptcha(); return ctx.reply('Ищу капчу…')
+  })
+  tg.command('login', ctx => {
+    if (!isOwner(ctx.from.id)) return
+    if (!mc.online) return ctx.reply('Бот не на сервере. Нажми /connect')
+    const err = mc.manualLogin(); return ctx.reply(err ? `⚠️ Пароль не введён: ${err}` : '🔑 Ввёл пароль')
+  })
+
+  // Generic text/commands and the messenger-independent player panel.
+  tg.on('text', async ctx => {
+    const id = String(ctx.from.id)
+    const text = String(ctx.message.text || '').trim()
+    const c = parseCommand(text)
+    const reply = value => ctx.reply(value)
+    if (isOwner(id) && filterInput && !text.startsWith('/')) {
+      const word = text.replace(/\s+/g, ' ').trim()
+      const page = filterInput.page
+      filterInput = null
+      if (!word) return reply('Пустой фильтр не добавлен.')
+      if (word.length > 40) return reply('Фильтр должен быть не длиннее 40 символов.')
+      if ((mc.chatFilters || []).some(w => w.toLowerCase() === word.toLowerCase())) return reply('Такой фильтр уже есть.')
+      mc.chatFilters = [...(mc.chatFilters || []), word]; saveFilters()
+      return reply(`Фильтр «${word}» добавлен. Страница: ${page + 1}.`)
+    }
+    const panel = panelFor(id)
+    if (!text) return
+
+    if (/^\/(dash|tink|web_status)$/i.test(text)) {
+      if (!canUseWeb(id)) return
+      const key = text.slice(1).toLowerCase()
+      let result
+      try {
+        if (isOwner(id) && key !== 'web_status') result = await webLogin.start(key)
+        else {
+          result = (await webLogin.status(key === 'web_status' ? undefined : key)).join('\n')
+          if (!isOwner(id)) result += '\nВход через FunID подтверждает владелец.'
+        }
+      } catch (e) {
+        console.error('[tg-web] browser:', e.name)
+        result = isOwner(id) ? 'Не удалось открыть сайт. Проверь доступность Chrome или удалённого браузера.' : 'Состояние сайта пока недоступно.'
+      }
+      return reply(result + (isOwner(id) && cfg.webViewUrl ? `\n${cfg.webViewUrl}` : ''))
+    }
+    if (c?.type === 'web_grant' || c?.type === 'web_revoke') {
+      if (!isOwner(id)) return
+      const target = resolveTarget(c.who)
+      if (!target) return reply('Не нашёл пользователя. Он должен хотя бы один раз открыть бота командой /start. Укажи его @тег.')
+      if (target.id === id) return reply('У владельца уже есть доступ.')
+      const grant = c.type === 'web_grant'
+      if (grant) webUsers.add(target.id); else webUsers.delete(target.id)
+      saveAccess()
+      return reply(grant ? `Доступ к Dash и Tink выдан ${target.username ? '@' + target.username : 'ID ' + target.id}.` : `Доступ к Dash и Tink для ${target.username ? '@' + target.username : target.id} отозван.`)
+    }
+    if (c?.type === 'grant' || c?.type === 'revoke') {
+      if (!isOwner(id)) return
+      const target = resolveTarget(c.who)
+      if (!target) return reply('Не нашёл пользователя. Он должен хотя бы один раз открыть бота командой /start. Формат: /grant @username.')
+      if (target.id === id) return reply('Это ты — у тебя полный доступ.')
+      if (c.type === 'grant') {
+        if (helperOf(target.id)) return reply(`У ${target.username ? '@' + target.username : target.id} уже есть доступ.`)
+        const name = target.username ? `@${target.username}` : (knownUsers[target.id]?.firstName || target.id)
+        helpers.push({ id: target.id, username: target.username, name }); saveAccess()
+        tg.telegram.sendMessage(target.id, fmt.helperWelcome).catch(() => {})
+        return reply(`Доступ выдан ${target.username ? '@' + target.username : 'Telegram ID ' + target.id}.`)
+      }
+      if (!helperOf(target.id)) return reply(`У ${target.username ? '@' + target.username : target.id} нет доступа.`)
+      helpers = helpers.filter(x => String(x.id) !== target.id); panels.delete(target.id); saveAccess()
+      tg.telegram.sendMessage(target.id, fmt.helperRevoked).catch(() => {})
+      return reply(`Доступ для ${target.username ? '@' + target.username : target.id} отозван.`)
+    }
+    if (c?.type === 'access_list') {
+      const buttons = helpers.map(h => [{ label: `🚫 ${h.name}`.slice(0, 40), data: `revoke|${h.id}` }])
+      return ctx.reply(fmt.accessPanel(helpers), keyboard(buttons))
+    }
+    if (c?.type === 'reports') {
+      if (c.nick) return panel.reports(c.nick)
+      return reply('Укажи ник: /report menu PlayerName cheat')
+    }
+    if (!isOwner(id)) {
+      if (c?.type === 'stats' || c?.type === 'filters' || c?.type === 'farm') return
+      if (Panel.isNick(text) && !c) return panel.onNick(text)
+      if (await panel.onReason(text, ref(ctx.chat.id, ctx.message))) return
+      if (await panel.onNick(text)) return
+      return reply(fmt.helperHint)
+    }
+    if (mc.waitingForCaptcha && /^\d+$/.test(text)) {
+      const r = mc.handleText(text); if (r) return reply(r); return
+    }
+    if (c?.type === 'farm') return reply(mc.toggleFarm())
+    if (c?.type === 'stats') {
+      const png = mc.scoreboardImage()
+      if (!png) return reply('Скорборд сейчас недоступен.')
+      return ctx.replyWithPhoto(Input.fromBuffer(png, 'scoreboard.png'))
+    }
+    if (c?.type === 'filters') return showFilters(ctx)
+    if (await panel.onReason(text, ref(ctx.chat.id, ctx.message))) return
+    if (c) {
+      switch (c.type) {
+        case 'help': return reply(HELP)
+        case 'status': return reply(mc.statusText())
+        case 'connect': return reply(mc.start() ? 'Подключаюсь…' : 'Я уже на сервере.')
+        case 'quit': return reply(mc.stop() ? 'Выхожу с сервера…' : 'Я и так не на сервере.')
+        case 'error': return reply(c.error)
+        case 'captcha': if (!mc.online) return reply('Бот не на сервере. Нажми /connect'); mc.findCaptcha(); return reply('🧩 Ищу капчу…')
+        case 'login': if (!mc.online) return reply('Бот не на сервере. Нажми /connect'); { const e = mc.manualLogin(); return reply(e ? `⚠️ ${e}` : '🔑 Ввёл пароль') }
+        case 'wanted': return panel.wanted(c.nick)
+        case 'hist': return panel.hist(c.nick, null, c.limit)
+        case 'dupeip': return panel.dupeip(c.nick)
+        case 'mod_reason': return panel.askReason(c.action, c.nick)
+        case 'mod': {
+          const err = mc.runCommand(c.command)
+          return reply(err || fmt.result(c.action, c.nick, c.reason))
+        }
+      }
+    }
+    if (await panel.onNick(text)) return
+    const r = mc.handleText(text)
+    if (r) return reply(r)
+  })
+
+  async function showFilters (ctxOrRef, page = 0, note = '') {
+    const words = mc.chatFilters || []
+    const size = 6
+    const total = Math.max(1, Math.ceil(words.length / size))
+    page = Math.max(0, Math.min(page, total - 1))
+    const displayed = words.slice(page * size, (page + 1) * size)
+    const rows = displayed.map(w => [{ text: `✖ ${w}`.slice(0, 60), callback_data: `filter_remove|${w}` }])
+    const controls = [{ text: '➕ Добавить', callback_data: `filter_add|${page}` }]
+    if (page > 0) controls.unshift({ text: '◀', callback_data: `filter_page|${page - 1}` })
+    if (page + 1 < total) controls.push({ text: '▶', callback_data: `filter_page|${page + 1}` })
+    rows.push(controls)
+    const body = ['💬 Фильтры чата', note, ...displayed.map(w => `• ${w}`), words.length ? 'Нажми на фильтр, чтобы удалить.' : 'Фильтров пока нет.', `${page + 1}/${total}`].filter(Boolean).join('\n')
+    if (ctxOrRef.editMessageText) return ctxOrRef.reply(body, { reply_markup: { inline_keyboard: rows } })
+    return tg.telegram.editMessageText(ctxOrRef.chat, ctxOrRef.id, undefined, body, { reply_markup: { inline_keyboard: rows } })
+  }
+  let filterInput = null
+  tg.action(/^filter_(page|add|remove)\|(.+)$/, async ctx => {
+    if (!isOwner(ctx.from.id)) return ctx.answerCbQuery()
+    const [, kind, value] = ctx.match
+    const page = Number(value) || 0
+    await ctx.answerCbQuery()
+    if (kind === 'add') {
+      filterInput = { page, chat: ctx.chat.id }
+      return ctx.editMessageText('Напиши слово или фразу для фильтра.', Markup.inlineKeyboard([[Markup.button.callback('✖ Отмена', `filter_page|${page}`)]]))
+    }
+    if (kind === 'remove') {
+      mc.chatFilters = (mc.chatFilters || []).filter(w => w !== value)
+      saveFilters()
+    }
+    filterInput = null
+    const words = mc.chatFilters || []
+    const total = Math.max(1, Math.ceil(words.length / 6))
+    const p = kind === 'page' ? page : Math.min(page, total - 1)
+    const shown = words.slice(p * 6, (p + 1) * 6)
+    const rows = shown.map(w => [{ text: `✖ ${w}`.slice(0, 60), callback_data: `filter_remove|${w}` }])
+    const controls = [{ text: '➕ Добавить', callback_data: `filter_add|${p}` }]
+    if (p > 0) controls.unshift({ text: '◀', callback_data: `filter_page|${p - 1}` })
+    if (p + 1 < total) controls.push({ text: '▶', callback_data: `filter_page|${p + 1}` })
+    rows.push(controls)
+    return ctx.editMessageText(['💬 Фильтры чата', ...shown.map(w => `• ${w}`), words.length ? 'Нажми на фильтр, чтобы удалить.' : 'Фильтров пока нет.', `${p + 1}/${total}`].join('\n'), { reply_markup: { inline_keyboard: rows } })
+  })
+
+  tg.action(/^revoke\|(\d+)$/, async ctx => {
+    if (!isOwner(ctx.from.id)) return ctx.answerCbQuery()
+    const id = ctx.match[1]
+    helpers = helpers.filter(x => String(x.id) !== id); panels.delete(id); saveAccess()
+    await ctx.answerCbQuery('Доступ отозван')
+    return ctx.editMessageText(fmt.accessPanel(helpers))
+  })
+  tg.action('reconnect', async ctx => {
+    if (!isOwner(ctx.from.id)) return ctx.answerCbQuery()
+    await ctx.answerCbQuery().catch(() => {})
+    await ctx.editMessageReplyMarkup(undefined).catch(() => {})
+    await ctx.reply(mc.start() ? '🔄 Перезахожу…' : 'Я уже на сервере.')
+  })
+  tg.action(/^(ban|unban|warn|unwarn|wanted|hist|dupeip|reports|cancel)\|([A-Za-z0-9_]{3,16})$/, async ctx => {
+    await ctx.answerCbQuery().catch(() => {})
+    const p = panelFor(String(ctx.from.id))
+    return p.onButton(ref(ctx.chat.id, ctx.callbackQuery.message), `${ctx.match[1]}|${ctx.match[2]}`)
+  })
+
+  mc.on('status', text => send(text))
+  mc.on('ready', info => send(fmt.ready(info)))
+  mc.on('switch_start', num => send(fmt.switchStart(num)))
+  mc.on('switched', info => send(fmt.switched(info)))
+  mc.on('switch_failed', info => send(fmt.switchFailed(info)))
+  // McSession уже применяет FORWARD_REGEX и пользовательские фильтры.
+  mc.on('chat', text => send(`💬 ${text}`))
+  mc.on('login_confirmation', text => send(text))
+  const { relayCaptcha } = require('./captchaMessage')
+  relayCaptcha(mc, {
+    deliver,
+    send: async (id, front) => {
+      const photo = await tg.telegram.sendPhoto(id, { source: front.png }, { caption: fmt.captcha(front.name) })
+      return { chat: id, id: photo.message_id }
+    },
+    remove: r => tg.telegram.deleteMessage(r.chat, r.id),
+    onError: e => { console.error('[tg] captcha:', e.message); return send('Не смог отправить картинку капчи: ' + e.message) }
+  })
+  mc.on('kicked', reason => send(`❌ Меня выкинуло с сервера.\nПричина: ${reason}`, Markup.inlineKeyboard([Markup.button.callback('🔄 Перезайти', 'reconnect')])))
+  mc.on('stopped', () => send('Вышел с сервера.', Markup.inlineKeyboard([Markup.button.callback('🔄 Зайти снова', 'reconnect')])))
+  tg.catch(err => console.error('[tg] error:', err))
+  return { tg, send, launch: (...args) => tg.launch(...args), stop: signal => tg.stop(signal), close: () => webLogin.close() }
+}
+
+module.exports = { createTelegram }

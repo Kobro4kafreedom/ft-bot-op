@@ -1,0 +1,10 @@
+.env
+node_modules/
+owner.json
+access_tg.json
+access_tg.json.tmp
+filters_tg.json
+filters_tg.json.tmp
+.web-profile/
+telegram_users.json
+telegram_users.json.tmp
