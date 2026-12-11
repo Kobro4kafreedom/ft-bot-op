@@ -14,7 +14,7 @@ const HELP = [
   '/report menu ник — скриншоты репортов', '/ah — снимок аукциона Kobro4ka_freedom', 'stst — изображение скорборда', 'фильтры — фильтры игрового чата',
   'wanted ник / hist ник / dupeip ник — проверки игрока',
   'Бан/варн запрашивают причину; разбан/анварн выполняются сразу.',
-  'Владелец: ник PlayerName — карточка игрока; обычный текст отправляется в игровой чат. Помощники могут отправлять ник без префикса.',
+  'Просто отправь ник игрока — откроется карточка с действиями.',
   'Главный админ: /dash, /tink, /web_status; /grant @username, /revoke @username, /access.',
   'Помощники получают доступ к карточкам и модерации; действия помощников видит главный админ.'
 ].join('\n')
@@ -367,10 +367,7 @@ function createTelegram (cfg, mc) {
         }
       }
     }
-    if (/^ник\s+/i.test(text)) {
-      if (await panel.onNick(text.replace(/^ник\s+/i, ''))) return
-      return reply('Укажи корректный ник игрока.')
-    }
+    if (await panel.onNick(text)) return
     const r = mc.handleText(text)
     if (r) return reply(r)
   })
