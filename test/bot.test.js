@@ -32,30 +32,51 @@ test('команды статистики, фильтров, репортов и
   assert.equal(fmt.result('warn', 'Example', 'спам'), '[♨] Example выдано предупреждение по причине спам')
 })
 
-test('/farm отправляет /ah resell раз в минуту на анархии и выключается повторной командой', t => {
-  t.mock.timers.enable({ apis: ['setInterval'] })
+test('/farm отправляет /ah resell каждые 61 секунду на анархии и выключается повторной командой', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
   const { mc, bot, sent } = session()
   assert.match(mc.toggleFarm(), /включён/)
   assert.match(mc.statusText(), /Фарм включён/)
-  t.mock.timers.tick(59_999)
+  t.mock.timers.tick(60_999)
   assert.deepEqual(sent, [])
   t.mock.timers.tick(1)
   assert.deepEqual(sent, ['/ah resell'])
 
   mc.state = 'hub'
-  t.mock.timers.tick(60_000)
+  t.mock.timers.tick(61_000)
   mc.state = 'working'
   bot._client.state = 'configuration'
-  t.mock.timers.tick(60_000)
+  t.mock.timers.tick(61_000)
   assert.deepEqual(sent, ['/ah resell'])
   bot._client.state = 'play'
-  t.mock.timers.tick(60_000)
+  t.mock.timers.tick(61_000)
   assert.deepEqual(sent, ['/ah resell', '/ah resell'])
 
   assert.match(mc.toggleFarm(), /выключен/)
-  t.mock.timers.tick(60_000)
+  t.mock.timers.tick(61_000)
   assert.deepEqual(sent, ['/ah resell', '/ah resell'])
   assert.doesNotMatch(mc.statusText(), /Фарм включён/)
+})
+
+test('/farm повторяет команду после задержки сервера и сбрасывает обычный интервал', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { mc, sent } = session()
+  const cooldown = '[☃] Вы можете переставлять предметы раз в минуту! Подождите 1 сек.'
+  mc.toggleFarm()
+  t.mock.timers.tick(61_000)
+  mc._onChat(cooldown, 'system')
+  t.mock.timers.tick(1249)
+  assert.equal(sent.length, 1)
+  t.mock.timers.tick(1)
+  assert.equal(sent.length, 2)
+  t.mock.timers.tick(60_999)
+  assert.equal(sent.length, 2)
+  t.mock.timers.tick(1)
+  assert.equal(sent.length, 3)
+  mc._onChat(cooldown, 'system')
+  mc.toggleFarm()
+  t.mock.timers.tick(1250)
+  assert.equal(sent.length, 3)
 })
 
 test('Minecraft повторяет /login после смены протокола и не отправляет пароль дважды', t => {

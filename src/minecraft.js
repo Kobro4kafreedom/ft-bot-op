@@ -51,7 +51,8 @@ const MAINTENANCE_RETRY_DELAY = 120_000
 const MAX_MAINTENANCE_DELAY = 15 * 60_000
 const READY_DELAY = 3000
 const STABLE_ANARCHY_TIME = 30_000
-const FARM_INTERVAL = 60_000
+const FARM_INTERVAL = 61_000
+const FARM_COOLDOWN = /вы можете переставлять предметы раз в минуту!\s*подождите\s+(\d+)\s*сек/i
 
 class McSession extends EventEmitter {
   static isSwitch (text) { return anarchyNum(text) != null }
@@ -209,16 +210,28 @@ class McSession extends EventEmitter {
       this._stopFarm()
       return '🔁 Фарм выключен.'
     }
-    this.farmTimer = setInterval(() => {
-      if (this.state === 'working' && !this.stopping && this.bot?._client.state === 'play') this._say('/ah resell')
-    }, FARM_INTERVAL)
+    this._scheduleFarm(FARM_INTERVAL)
+    return '🔁 Фарм включён. На анархии отправляю /ah resell каждые 61 секунду.'
+  }
+
+  _scheduleFarm (delay) {
+    clearTimeout(this.farmTimer)
+    this.farmRetryScheduled = delay !== FARM_INTERVAL
+    this.farmTimer = setTimeout(() => {
+      this._scheduleFarm(FARM_INTERVAL)
+      this.farmAwaitingReply = false
+      if (this.state === 'working' && !this.stopping && this.bot?._client.state === 'play') {
+        this.farmAwaitingReply = this._say('/ah resell')
+      }
+    }, delay)
     this.farmTimer.unref()
-    return '🔁 Фарм включён. На анархии отправляю /ah resell раз в минуту.'
   }
 
   _stopFarm () {
-    clearInterval(this.farmTimer)
+    clearTimeout(this.farmTimer)
     this.farmTimer = null
+    this.farmRetryScheduled = false
+    this.farmAwaitingReply = false
   }
 
   // Выполнить команду в игре. Возвращает текст ошибки или null.
@@ -739,6 +752,8 @@ class McSession extends EventEmitter {
   }
 
   _invalidateLocation () {
+    if (this.farmTimer && this.farmRetryScheduled) this._scheduleFarm(FARM_INTERVAL)
+    this.farmAwaitingReply = false
     this.reportDone?.({ error: 'бот переходит между серверами' })
     if (this.state === 'anarchy_enter' && this.anarchyEntry) {
       const phase = this.anarchyEntry.commandSent ? 'после' : 'до'
@@ -826,6 +841,14 @@ class McSession extends EventEmitter {
         this.emit('login_confirmation', text)
       }
       return
+    }
+    if (position === 'system' && this.state === 'working' && this.farmTimer && this.farmAwaitingReply) {
+      const cooldown = FARM_COOLDOWN.exec(text)
+      if (cooldown) {
+        this.farmAwaitingReply = false
+        // Сервер показывает целые секунды. Даём остаточной задержке истечь.
+        this._scheduleFarm((Math.max(1, Number(cooldown[1])) * 1000) + 250)
+      }
     }
     const lower = text.toLowerCase()
     if (this.chatFilters.some(word => lower.includes(word.toLowerCase())) ||
