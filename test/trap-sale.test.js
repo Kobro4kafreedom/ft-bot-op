@@ -44,7 +44,7 @@ test('sellgui распознаётся по цене и размеру окна'
 test('sellgui кладёт по одной «Трапке», возвращает остаток и нажимает галочку', async () => {
   const { window, bot, clicks } = sale(2, 59)
   assert.deepEqual(await fillTrapSale(bot, window, () => true), { count: 2, remaining: 57 })
-  assert.deepEqual(clicks, [[54, 0], [0, 1], [1, 1], [54, 0], [50, 0]])
+  assert.deepEqual(clicks, [[54, 0], [55, 1], [54, 0], [55, 0], [0, 0], [54, 0], [55, 1], [54, 0], [55, 0], [1, 0], [50, 0]])
   assert.equal(window.slots[54].count, 57)
 })
 
@@ -68,7 +68,7 @@ test('sellgui выставляет незеритовый лом с любым �
     const { window, bot, clicks } = sale(1, 59)
     window.slots[54] = { name: 'minecraft:netherite_scrap', customName, count: 59 }
     assert.deepEqual(await fillTrapSale(bot, window, () => true), { count: 1, remaining: 58 })
-    assert.deepEqual(clicks, [[54, 0], [0, 1], [54, 0], [50, 0]])
+    assert.deepEqual(clicks, [[54, 0], [55, 1], [54, 0], [55, 0], [0, 0], [50, 0]])
   }
 })
 
@@ -119,17 +119,30 @@ test('sellgui распознаёт кнопки ресурс-пака по фи�
   assert.deepEqual(clicks.at(-1), [50, 0])
 })
 
-test('sellgui ждёт обновления слота от сервера', async () => {
-  const { window, bot } = sale(1, 59)
+test('sellgui переносит в аукцион только одиночные предметы левым кликом', async () => {
+  const { window, bot } = sale(2, 59)
   const click = bot.clickWindow.bind(bot)
   bot.clickWindow = async (slot, button) => {
-    if (button === 1) {
+    if (slot < 45) {
+      assert.equal(button, 0)
+      assert.equal(window.selectedItem.count, 1)
       setTimeout(() => click(slot, button), 60)
       return
     }
     await click(slot, button)
   }
-  assert.deepEqual(await fillTrapSale(bot, window, () => true), { count: 1, remaining: 58 })
+  assert.deepEqual(await fillTrapSale(bot, window, () => true), { count: 2, remaining: 57 })
+})
+
+test('sellgui не подтверждает продажу, если сервер очистил заполненный слот', async () => {
+  const { window, bot, clicks } = sale(1, 59)
+  const click = bot.clickWindow.bind(bot)
+  bot.clickWindow = async (slot, button) => {
+    await click(slot, button)
+    if (slot === 0) setTimeout(() => { window.slots[0] = null }, 200)
+  }
+  assert.match((await fillTrapSale(bot, window, () => true)).error, /слот 1 изменился.*пусто/i)
+  assert.equal(clicks.some(([slot]) => slot === 50), false)
 })
 
 test('sellgui не нажимает пустой слот подтверждения', async () => {

@@ -2,6 +2,8 @@ const { toPlain, unwrapNbt } = require('./text')
 const { log } = require('./log')
 
 const SALE_SLOTS = 45
+const INVENTORY_START = 54
+const INVENTORY_END = 90
 const CANCEL_SLOT = 48
 const CONFIRM_SLOT = 50 // шестой ряд, шестая колонка
 const nameOf = item => item?.name?.replace(/^minecraft:/, '')
@@ -32,7 +34,7 @@ function saleMenuMatches (window, price) {
   const title = toPlain(window.title)
   const amount = /продажа\s*:\s*\$?\s*(\d{1,3}(?:[, .\u00a0\u202f]\d{3})+|\d+)(?![\d.,\p{L}])/iu.exec(title)
   return amount?.[1].replace(/\D/g, '') === price &&
-    window.inventoryStart === 54 && Array.isArray(window.slots) && window.slots.length >= 90
+    window.inventoryStart === INVENTORY_START && Array.isArray(window.slots) && window.slots.length >= INVENTORY_END
 }
 
 const INVALID_SLOTS = '⚠️ Продажа отменена. Не удалось подтвердить корректность заполнения слотов.'
@@ -47,7 +49,6 @@ async function fillTrapSale (bot, window, isActive) {
   }
 
   const filled = new Set()
-  let sourceSlot
   const checkActive = () => {
     if (!isActive() || bot.currentWindow !== window || bot._client.state !== 'play') {
       throw new Error('Меню продажи закрылось или сервер сменился.')
@@ -96,69 +97,87 @@ async function fillTrapSale (bot, window, isActive) {
     }
   }
 
+  const isScrapCount = (item, count) => isNetheriteScrap(item) && item.count === count
+  const inventory = () => window.slots.slice(INVENTORY_START, INVENTORY_END)
+  const slotDescription = item => item ? `${nameOf(item)} × ${item.count}` : 'пусто'
+
+  async function pickOneScrap () {
+    const items = inventory()
+    const single = items.findIndex(item => isScrapCount(item, 1))
+    const sourceIndex = single >= 0 ? single : items.findIndex(item => isNetheriteScrap(item) && item.count > 1)
+    if (sourceIndex < 0) return false
+    const source = INVENTORY_START + sourceIndex
+    const count = items[sourceIndex].count
+    const empty = items.findIndex(item => item == null)
+    if (count > 1 && empty < 0) throw new Error('Освободи одну ячейку инвентаря для разделения стака.')
+    if (window.selectedItem) throw new Error('Перед переносом на курсоре оказался предмет.')
+
+    await click(source, 0)
+    await waitForSlots(
+      () => isScrapCount(window.selectedItem, count) && window.slots[source] == null,
+      'Не удалось взять незеритовый лом из инвентаря.'
+    )
+    if (count === 1) return true
+
+    const staging = INVENTORY_START + empty
+    if (window.slots[staging] != null) throw new Error('Ячейка для разделения стака занята.')
+    await click(staging, 1)
+    await waitForSlots(
+      () => isScrapCount(window.slots[staging], 1) && isScrapCount(window.selectedItem, count - 1),
+      'Не удалось отделить одну единицу лома в инвентаре.'
+    )
+    if (window.slots[source] != null) throw new Error('Ячейка для возврата стака занята.')
+    await click(source, 0)
+    await waitForSlots(
+      () => window.selectedItem == null && isScrapCount(window.slots[source], count - 1),
+      'Остаток стака не вернулся в инвентарь.'
+    )
+    if (!isScrapCount(window.slots[staging], 1)) throw new Error('Отделённый лом изменился в инвентаре.')
+    await click(staging, 0)
+    await waitForSlots(
+      () => isScrapCount(window.selectedItem, 1) && window.slots[staging] == null,
+      'Не удалось взять отделённую единицу лома.'
+    )
+    return true
+  }
+
   try {
     for (let slot = 0; slot < SALE_SLOTS; slot++) {
       if (saleSlots[slot] != null) continue
       checkActive()
-      if (window.slots[slot] != null) throw new Error('Свободный слот изменился во время заполнения.')
-      if (!window.selectedItem) {
-        const source = window.slots.findIndex((item, index) => index >= 54 && index < 90 && isNetheriteScrap(item) && item.count > 0)
-        if (source < 0) break
-        const count = window.slots[source].count
-        await click(source, 0)
-        await waitForSlots(
-          () => isNetheriteScrap(window.selectedItem) && window.selectedItem.count === count && window.slots[source] == null,
-          'Не удалось взять незеритовый лом из инвентаря.'
-        )
-        // Возвращаем остаток в освободившийся слот, прежде чем нажать галочку.
-        sourceSlot = source
+      if (!await pickOneScrap()) break
+      if (window.slots[slot] != null || !isScrapCount(window.selectedItem, 1)) {
+        throw new Error(`Перед переносом слот ${slot + 1} или предмет на курсоре изменился.`)
       }
-      const carried = window.selectedItem
-      if (!isNetheriteScrap(carried) || carried.count < 1) throw new Error('На курсоре оказался неожиданный предмет.')
-      const remaining = carried.count - 1
-      await click(slot, 1)
-      await waitForSlots(() => {
-        const listed = window.slots[slot]
-        const cursor = window.selectedItem
-        return isNetheriteScrap(listed) && listed.count === 1 &&
-          (remaining === 0 ? cursor == null : isNetheriteScrap(cursor) && cursor.count === remaining)
-      }, () => {
-        const item = window.slots[slot]
-        return `Слот ${slot + 1}: ${item ? `${nameOf(item)} × ${item.count}` : 'пусто'}. На курсоре: ${window.selectedItem?.count ?? 0}, ожидалось ${remaining}.`
-      })
+      // Обычный левый клик в меню получает только одну единицу с курсора.
+      await click(slot, 0)
+      await new Promise(resolve => setTimeout(resolve, 125))
+      await waitForSlots(
+        () => isScrapCount(window.slots[slot], 1) && window.selectedItem == null,
+        () => `Слот ${slot + 1} после переноса: ${slotDescription(window.slots[slot])}. На курсоре: ${slotDescription(window.selectedItem)}.`
+      )
       filled.add(slot)
-    }
-
-    if (window.selectedItem) {
-      const remaining = window.selectedItem.count
-      if (!isNetheriteScrap(window.selectedItem) || window.slots[sourceSlot] != null) {
-        throw new Error('Не удалось безопасно вернуть остаток стака.')
-      }
-      await click(sourceSlot, 0)
-      checkActive()
-      if (window.selectedItem || !isNetheriteScrap(window.slots[sourceSlot]) ||
-          window.slots[sourceSlot].count !== remaining) throw new Error('Остаток стака не вернулся в инвентарь.')
     }
     if (!filled.size) return { error: '📦 В инвентаре нет трапок.' }
 
-    // Дождаться возможных исправлений слотов от сервера перед последней проверкой.
     await new Promise(resolve => setTimeout(resolve, 300))
     checkActive()
-    const valid = saleSlots.every((original, slot) => {
+    const mismatch = saleSlots.findIndex((original, slot) => {
       const item = window.slots[slot]
-      if (filled.has(slot)) return isNetheriteScrap(item) && item.count === 1
-      return original == null ? item == null : isBlocked(item)
+      if (filled.has(slot)) return !isScrapCount(item, 1)
+      return original == null ? item != null : !isBlocked(item)
     })
-    if (!valid || window.selectedItem) {
-      throw new Error('Содержимое слотов изменилось перед подтверждением.')
+    if (mismatch >= 0) {
+      throw new Error(`Слот ${mismatch + 1} изменился перед подтверждением: ${slotDescription(window.slots[mismatch])}.`)
     }
+    if (window.selectedItem) throw new Error('Перед подтверждением на курсоре оказался предмет.')
     if (!confirmButtonPresent(window)) throw new Error('Кнопка подтверждения в слоте 51 недоступна.')
   } catch (e) {
     log('[mc] проверка слотов продажи:', e.message)
     return { error: `${INVALID_SLOTS} ${e.message}` }
   }
 
-  const remaining = window.slots.slice(54, 90).reduce((total, item) => total + (isNetheriteScrap(item) ? item.count : 0), 0)
+  const remaining = inventory().reduce((total, item) => total + (isNetheriteScrap(item) ? item.count : 0), 0)
   let timeout
   let onServerClose
   const serverClosed = new Promise(resolve => {
