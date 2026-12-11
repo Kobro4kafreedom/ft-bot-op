@@ -12,6 +12,7 @@ const HELP = [
   'Команды бота:', '/status — состояние и координаты', '/connect — подключиться', '/quit — отключиться',
   '/captcha — найти капчу', '/login — повторить авторизацию', '/farm — включить/выключить фарм',
   '/report menu ник — скриншоты репортов', '/ah — снимок аукциона Kobro4ka_freedom', 'stst — изображение скорборда', 'фильтры — фильтры игрового чата',
+  'трапки / trap — выставить «Трапки» по одной штуке',
   'wanted ник / hist ник / dupeip ник — проверки игрока',
   'Бан/варн запрашивают причину; разбан/анварн выполняются сразу.',
   'Просто отправь ник игрока — откроется карточка с действиями.',
@@ -263,12 +264,33 @@ function createTelegram (cfg, mc) {
     const err = mc.manualLogin(); return ctx.reply(err ? `⚠️ Пароль не введён: ${err}` : '🔑 Ввёл пароль')
   })
 
+  const trapPricePrompts = new Map()
+
   // Generic text/commands and the messenger-independent player panel.
   tg.on('text', async ctx => {
     const id = String(ctx.from.id)
     const text = String(ctx.message.text || '').trim()
     const c = parseCommand(text)
     const reply = value => ctx.reply(value)
+    if (isOwner(id)) {
+      const chat = ctx.chat.id
+      if (/^(?:\/?трапки|trap)$/i.test(text)) {
+        trapPricePrompts.set(chat, Date.now() + 120_000)
+        return reply('Введи цену за одну «Трапку» целым числом. Например: 899999.')
+      }
+      const deadline = trapPricePrompts.get(chat)
+      if (deadline && Date.now() > deadline) trapPricePrompts.delete(chat)
+      else if (deadline && !c && !text.startsWith('/')) {
+        if (!/^[1-9]\d*$/.test(text) || !Number.isSafeInteger(Number(text))) {
+          return reply('Укажи целую положительную цену за одну «Трапку».')
+        }
+        trapPricePrompts.delete(chat)
+        if (mc.waitingForCaptcha) return reply('Сначала пройди капчу. Затем снова напиши «трапки».')
+        const result = await mc.sellTraps(text)
+        if (result.error) return reply(result.error)
+        return reply(`Отправил подтверждение продажи. Лотов: ${result.count}. Цена за штуку: ${text}.`)
+      }
+    }
     if (isOwner(id) && c?.type === 'filters') {
       const menu = filterInput?.chat === ctx.chat.id ? filterInput : null
       filterInput = null

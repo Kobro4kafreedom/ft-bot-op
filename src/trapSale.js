@@ -1,0 +1,139 @@
+const { toPlain, unwrapNbt } = require('./text')
+
+const SALE_SLOTS = 45
+const CONFIRM_SLOT = 50 // шестой ряд, шестая колонка
+const nameOf = item => item?.name?.replace(/^minecraft:/, '')
+const labelOf = item => toPlain(
+  item?.componentMap?.get('custom_name')?.data ??
+  item?.customName ??
+  item?.componentMap?.get('item_name')?.data ??
+  unwrapNbt(item?.nbt)?.display?.Name
+).trim()
+
+const isTrap = item => nameOf(item) === 'netherite_scrap' && /^трапка$/i.test(labelOf(item))
+const isBlocked = item => nameOf(item) === 'gray_dye'
+const isConfirm = item => /^(?:lime|green)_(?:dye|wool|concrete|terracotta|stained_glass(?:_pane)?)$/.test(nameOf(item)) ||
+  /^(?:подтвердить(?: продажу)?|выставить(?: предметы)?|продать(?: предметы)?)$/i.test(labelOf(item).replace(/^[✔✓✅\s]+/u, ''))
+
+function saleMenuMatches (window, price) {
+  const title = toPlain(window.title)
+  const amount = /продажа\s*:\s*\$?\s*(\d{1,3}(?:[, .\u00a0\u202f]\d{3})+|\d+)(?![\d.,\p{L}])/iu.exec(title)
+  return amount?.[1].replace(/\D/g, '') === price &&
+    window.inventoryStart === 54 && Array.isArray(window.slots) && window.slots.length >= 90
+}
+
+async function fillTrapSale (bot, window, isActive) {
+  const saleSlots = window.slots.slice(0, SALE_SLOTS)
+  if (saleSlots.every(isBlocked)) return { error: 'Все слоты аукциона заняты.' }
+  if (window.selectedItem || !saleSlots.every(item => item == null || isBlocked(item)) ||
+      !isConfirm(window.slots[CONFIRM_SLOT])) {
+    return { error: 'Не удалось проверить слоты или кнопку подтверждения. Продажа отменена.' }
+  }
+
+  const filled = new Set()
+  let sourceSlot
+  const checkActive = () => {
+    if (!isActive() || bot.currentWindow !== window || bot._client.state !== 'play') {
+      throw new Error('Меню продажи закрылось или сервер сменился.')
+    }
+  }
+
+  async function click (slot, button) {
+    checkActive()
+    let timeout
+    const acceptClick = window.acceptClick
+    const carried = window.selectedItem
+    // prismarine-windows copies legacy NBT on right-click splits, but drops 1.21 components.
+    const preserveComponents = button === 1 && Array.isArray(carried?.components) && typeof acceptClick === 'function'
+    if (preserveComponents) {
+      window.acceptClick = function (action) {
+        const changed = acceptClick.call(this, action)
+        const placed = this.slots[slot]
+        if (action.slot === slot && action.mouseButton === 1 && placed?.type === carried.type && placed.count === 1) {
+          placed.components = carried.components.slice()
+          placed.removedComponents = carried.removedComponents?.slice() ?? []
+          placed.componentMap = new Map(carried.componentMap)
+        }
+        return changed
+      }
+    }
+    try {
+      await Promise.race([
+        bot.clickWindow(slot, button, 0),
+        new Promise((resolve, reject) => {
+          timeout = setTimeout(() => reject(new Error('Сервер не ответил на клик.')), 2500)
+        })
+      ])
+    } finally {
+      if (preserveComponents) window.acceptClick = acceptClick
+      clearTimeout(timeout)
+    }
+  }
+
+  try {
+    for (let slot = 0; slot < SALE_SLOTS; slot++) {
+      if (saleSlots[slot] != null) continue
+      checkActive()
+      if (window.slots[slot] != null) throw new Error('Свободный слот изменился во время заполнения.')
+      if (!window.selectedItem) {
+        const source = window.slots.findIndex((item, index) => index >= 54 && index < 90 && isTrap(item) && item.count > 0)
+        if (source < 0) break
+        const count = window.slots[source].count
+        await click(source, 0)
+        checkActive()
+        if (!isTrap(window.selectedItem) || window.selectedItem.count !== count || window.slots[source] != null) {
+          throw new Error('Не удалось взять стак «Трапка» из инвентаря.')
+        }
+        // Возвращаем остаток в освободившийся слот, прежде чем нажать галочку.
+        sourceSlot = source
+      }
+      const carried = window.selectedItem
+      if (!isTrap(carried) || carried.count < 1) throw new Error('На курсоре оказался неожиданный предмет.')
+      const remaining = carried.count - 1
+      await click(slot, 1)
+      checkActive()
+      const listed = window.slots[slot]
+      if (!isTrap(listed) || listed.count !== 1 ||
+          (remaining === 0 ? window.selectedItem != null :
+            !isTrap(window.selectedItem) || window.selectedItem.count !== remaining)) {
+        throw new Error('Не удалось подтвердить, что в слот положена ровно одна «Трапка».')
+      }
+      filled.add(slot)
+    }
+
+    if (window.selectedItem) {
+      const remaining = window.selectedItem.count
+      if (!isTrap(window.selectedItem) || window.slots[sourceSlot] != null) {
+        throw new Error('Не удалось безопасно вернуть остаток стака.')
+      }
+      await click(sourceSlot, 0)
+      checkActive()
+      if (window.selectedItem || !isTrap(window.slots[sourceSlot]) ||
+          window.slots[sourceSlot].count !== remaining) throw new Error('Остаток стака не вернулся в инвентарь.')
+    }
+    if (!filled.size) return { error: 'В инвентаре нет незеритового лома с названием «Трапка».' }
+
+    // Дождаться возможных исправлений слотов от сервера перед последней проверкой.
+    await new Promise(resolve => setTimeout(resolve, 300))
+    checkActive()
+    const valid = saleSlots.every((original, slot) => {
+      const item = window.slots[slot]
+      if (filled.has(slot)) return isTrap(item) && item.count === 1
+      return original == null ? item == null : isBlocked(item)
+    })
+    if (!valid || window.selectedItem || !isConfirm(window.slots[CONFIRM_SLOT])) {
+      throw new Error('Проверка слотов перед подтверждением не прошла.')
+    }
+  } catch (e) {
+    return { error: `${e.message} Продажа отменена.` }
+  }
+
+  try {
+    await click(CONFIRM_SLOT, 0)
+    return { count: filled.size }
+  } catch {
+    return { error: 'Не удалось проверить результат подтверждения. Проверь аукцион перед повтором.' }
+  }
+}
+
+module.exports = { saleMenuMatches, fillTrapSale }

@@ -18,6 +18,7 @@ const { toPlain, findHover, segments, colorKind } = require('./text')
 const { modCommand } = require('./commands')
 const { Sidebar, renderScoreboard } = require('./scoreboard')
 const { reportMenu, windowPhoto } = require('./reports')
+const { saleMenuMatches, fillTrapSale } = require('./trapSale')
 const { attachProtocolFixes } = require('./mcProtocol')
 const { log } = require('./log')
 const fmt = require('./messages')
@@ -242,7 +243,7 @@ class McSession extends EventEmitter {
     this.farmTimer = setTimeout(() => {
       this._scheduleFarm(FARM_INTERVAL)
       this.farmAwaitingReply = false
-      if (this.state === 'working' && !this.stopping && this.bot?._client.state === 'play') {
+      if (this.state === 'working' && !this.stopping && !this.menuDone && this.bot?._client.state === 'play') {
         this.farmAwaitingReply = this._say('/ah resell')
       }
     }, delay)
@@ -280,13 +281,28 @@ class McSession extends EventEmitter {
     }, 'аукциона')
   }
 
+  sellTraps (price) {
+    if (!/^[1-9]\d*$/.test(price) || !Number.isSafeInteger(Number(price))) {
+      return Promise.resolve({ error: 'Укажи целую положительную цену за штуку.' })
+    }
+    const bot = this.bot
+    if (bot?.currentWindow) return Promise.resolve({ error: 'Сначала закрой открытое игровое меню.' })
+    return this._captureMenu(`/ah sellgui ${price}`, window => {
+      if (!saleMenuMatches(window, price)) return null
+      return isActive => fillTrapSale(bot, window, isActive)
+    }, 'продажи')
+  }
+
   _captureMenu (command, matchWindow, name) {
     const bot = this.bot
     if (!bot || this.state !== 'working') return Promise.resolve({ error: 'бот ещё не на анархии' })
     if (this.menuDone) return Promise.resolve({ error: 'уже загружаю игровое меню, повтори чуть позже' })
     return new Promise(resolve => {
       let window
+      let active = true
       const finish = result => {
+        if (!active) return
+        active = false
         clearTimeout(timeout)
         bot.removeListener('windowOpen', onWindow)
         this.menuDone = null
@@ -295,17 +311,19 @@ class McSession extends EventEmitter {
         }
         resolve(result)
       }
-      const onWindow = opened => {
-        // Mineflayer выдаёт windowOpen после получения начального содержимого слотов.
-        const capture = matchWindow(opened)
-        if (!capture) return
-        window = opened
-        let result
-        try { result = capture() } catch (e) {
-          log('[mc] не удалось сделать снимок меню:', e.message)
-          result = { error: 'не удалось сделать снимок меню' }
+      const onWindow = async opened => {
+        try {
+          // Mineflayer выдаёт windowOpen после получения начального содержимого слотов.
+          const capture = matchWindow(opened)
+          if (!capture) return
+          window = opened
+          clearTimeout(timeout)
+          bot.removeListener('windowOpen', onWindow)
+          finish(await capture(() => active))
+        } catch (e) {
+          log('[mc] ошибка игрового меню:', e.message)
+          finish({ error: `не удалось обработать меню ${name}` })
         }
-        finish(result)
       }
       const timeout = setTimeout(() => finish({ error: `сервер не открыл меню ${name}` }), 6000)
       this.menuDone = finish
