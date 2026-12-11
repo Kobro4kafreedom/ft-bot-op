@@ -11,7 +11,7 @@ const { createWebLogin } = require('./webLogin')
 const HELP = [
   'Команды бота:', '/status — состояние и координаты', '/connect — подключиться', '/quit — отключиться',
   '/captcha — найти капчу', '/login — повторить авторизацию', '/farm — включить/выключить фарм',
-  '/report menu ник — скриншоты репортов', 'stst — изображение скорборда', 'фильтры — фильтры игрового чата',
+  '/report menu ник — скриншоты репортов', '/ah — снимок аукциона Kobro4ka_freedom', 'stst — изображение скорборда', 'фильтры — фильтры игрового чата',
   'wanted ник / hist ник / dupeip ник — проверки игрока',
   'Бан/варн запрашивают причину; разбан/анварн выполняются сразу.',
   'Просто отправь ник игрока — откроется карточка с действиями.',
@@ -236,6 +236,12 @@ function createTelegram (cfg, mc) {
   tg.command('farm', ctx => isOwner(ctx.from.id) ? ctx.reply(mc.toggleFarm()) : undefined)
   tg.command('connect', ctx => isOwner(ctx.from.id) ? ctx.reply(mc.start() ? 'Подключаюсь…' : 'Я уже на сервере.') : undefined)
   tg.command('quit', ctx => isOwner(ctx.from.id) ? ctx.reply(mc.stop() ? 'Выхожу с сервера…' : 'Я и так не на сервере.') : undefined)
+  tg.command('ah', async ctx => {
+    if (!isOwner(ctx.from.id)) return
+    const result = await mc.auction()
+    if (result.error) return ctx.reply(`⚠️ Аукцион: ${result.error}`)
+    return ctx.replyWithPhoto(Input.fromBuffer(result.png, 'auction.png'))
+  })
   tg.command('captcha', ctx => {
     if (!isOwner(ctx.from.id)) return
     if (!mc.online) return ctx.reply('Бот не на сервере. Нажми /connect')

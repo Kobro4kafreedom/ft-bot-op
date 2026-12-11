@@ -16,7 +16,7 @@ const { CaptchaReader } = require('./captcha')
 const { toPlain, findHover, segments, colorKind } = require('./text')
 const { modCommand } = require('./commands')
 const { Sidebar, renderScoreboard } = require('./scoreboard')
-const { reportMenu } = require('./reports')
+const { reportMenu, windowPhoto } = require('./reports')
 const { attachProtocolFixes } = require('./mcProtocol')
 const { log } = require('./log')
 const fmt = require('./messages')
@@ -242,31 +242,53 @@ class McSession extends EventEmitter {
   }
 
   reports (nick) {
+    return this._captureMenu(nick ? `/report menu ${nick} cheat` : '/report menu', window => {
+      const menu = reportMenu(window, nick)
+      return menu ? () => menu : null
+    }, 'репортов')
+  }
+
+  auction () {
+    return this._captureMenu('/ah Kobro4ka_freedom', window => {
+      const title = toPlain(window.title)
+      if (!/аукцион|auction|kobro4ka_freedom|предметы игрока/i.test(title) ||
+          !Array.isArray(window.slots) || !Number.isInteger(window.inventoryStart) ||
+          window.inventoryStart < 9 || window.inventoryStart > 54 || window.inventoryStart % 9 !== 0) return null
+      return () => ({ png: windowPhoto(window) })
+    }, 'аукциона')
+  }
+
+  _captureMenu (command, matchWindow, name) {
     const bot = this.bot
     if (!bot || this.state !== 'working') return Promise.resolve({ error: 'бот ещё не на анархии' })
-    if (this.reportDone) return Promise.resolve({ error: 'уже загружаю репорты, повтори чуть позже' })
+    if (this.menuDone) return Promise.resolve({ error: 'уже загружаю игровое меню, повтори чуть позже' })
     return new Promise(resolve => {
       let window
       const finish = result => {
         clearTimeout(timeout)
         bot.removeListener('windowOpen', onWindow)
-        this.reportDone = null
+        this.menuDone = null
         if (window && bot.currentWindow === window && bot._client.state === 'play') {
-          try { bot.closeWindow(window) } catch (e) { log('[mc] не закрыл меню репортов:', e.message) }
+          try { bot.closeWindow(window) } catch (e) { log('[mc] не закрыл игровое меню:', e.message) }
         }
         resolve(result)
       }
       const onWindow = opened => {
         // Mineflayer выдаёт windowOpen после получения начального содержимого слотов.
-        const menu = reportMenu(opened, nick)
-        if (!menu) return
+        const capture = matchWindow(opened)
+        if (!capture) return
         window = opened
-        finish(menu)
+        let result
+        try { result = capture() } catch (e) {
+          log('[mc] не удалось сделать снимок меню:', e.message)
+          result = { error: 'не удалось сделать снимок меню' }
+        }
+        finish(result)
       }
-      const timeout = setTimeout(() => finish({ error: 'сервер не открыл меню репортов' }), 6000)
-      this.reportDone = finish
+      const timeout = setTimeout(() => finish({ error: `сервер не открыл меню ${name}` }), 6000)
+      this.menuDone = finish
       bot.on('windowOpen', onWindow)
-      if (!this._say(nick ? `/report menu ${nick} cheat` : '/report menu')) finish({ error: BUSY })
+      if (!this._say(command)) finish({ error: BUSY })
     })
   }
 
@@ -639,7 +661,7 @@ class McSession extends EventEmitter {
   // Бот в хабе — идём на анархию
   _enterHub (confirmed = false, fromSidebar = false) {
     this.loginSent = true
-    this.reportDone?.({ error: 'бот вернулся в хаб' })
+    this.menuDone?.({ error: 'бот вернулся в хаб' })
     this.anarchy = null
     this.anarchyEntry = null
     if (confirmed) {
@@ -719,7 +741,7 @@ class McSession extends EventEmitter {
     if (!this._say(cmd)) return BUSY
     this._cancelHubTimer()
     this.maintenanceRetries = 0
-    this.reportDone?.({ error: 'бот меняет анархию' })
+    this.menuDone?.({ error: 'бот меняет анархию' })
     const job = { kind: 'manual', target: num, started: Date.now() }
     this.navigation = job
     this.state = 'switch_wait'
@@ -754,7 +776,7 @@ class McSession extends EventEmitter {
   _invalidateLocation () {
     if (this.farmTimer && this.farmRetryScheduled) this._scheduleFarm(FARM_INTERVAL)
     this.farmAwaitingReply = false
-    this.reportDone?.({ error: 'бот переходит между серверами' })
+    this.menuDone?.({ error: 'бот переходит между серверами' })
     if (this.state === 'anarchy_enter' && this.anarchyEntry) {
       const phase = this.anarchyEntry.commandSent ? 'после' : 'до'
       log(`[mc] вход на анархию ${this.anarchy} прервался ${phase} отправки команды входа`)
@@ -832,6 +854,10 @@ class McSession extends EventEmitter {
     if (position === 'game_info') return // action bar
     const text = String(msg).replace(/§./g, '').trim()
     if (!text) return
+    if (/^(?:\[✔\]\s*)?предметы успешно перевыставлены!$/i.test(text)) {
+      if (position === 'system') this.farmAwaitingReply = false
+      return
+    }
     if (position === 'system' && LOGIN_CONFIRM.test(text.replace(/\s+/g, ' '))) {
       if (this.state !== 'login_confirm') {
         this._invalidateLocation()

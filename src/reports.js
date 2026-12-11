@@ -70,6 +70,15 @@ function tooltip (item) {
   return rows
 }
 
+function windowPhoto (window) {
+  const end = window.inventoryStart
+  return prepareWindow({
+    title: window.title,
+    slots: window.slots.slice(0, end),
+    inventory: window.slots.slice(end, end + 36)
+  }).canvas.toBuffer('image/png')
+}
+
 function prepareWindow (menu) {
   const rows = Math.max(1, Math.ceil(menu.slots.length / 9))
   const left = 8
@@ -135,4 +144,4 @@ function reportPhotos (menu, maxAttachments) {
   return photos
 }
 
-module.exports = { reportMenu, reportPhotos }
+module.exports = { windowPhoto, reportMenu, reportPhotos }
