@@ -11,7 +11,7 @@ const labelOf = item => toPlain(
   unwrapNbt(item?.nbt)?.display?.Name
 ).trim()
 
-const isTrap = item => nameOf(item) === 'netherite_scrap' && /^трапка$/i.test(labelOf(item))
+const isNetheriteScrap = item => nameOf(item) === 'netherite_scrap'
 const isBlocked = item => nameOf(item) === 'gray_dye'
 const isConfirm = item => /^(?:lime|green)_(?:dye|wool|concrete|terracotta|stained_glass(?:_pane)?)$/.test(nameOf(item)) ||
   /^(?:подтвердить(?: продажу)?|выставить(?: предметы)?|продать(?: предметы)?)$/i.test(labelOf(item).replace(/^[✔✓✅\s]+/u, ''))
@@ -79,39 +79,39 @@ async function fillTrapSale (bot, window, isActive) {
       checkActive()
       if (window.slots[slot] != null) throw new Error('Свободный слот изменился во время заполнения.')
       if (!window.selectedItem) {
-        const source = window.slots.findIndex((item, index) => index >= 54 && index < 90 && isTrap(item) && item.count > 0)
+        const source = window.slots.findIndex((item, index) => index >= 54 && index < 90 && isNetheriteScrap(item) && item.count > 0)
         if (source < 0) break
         const count = window.slots[source].count
         await click(source, 0)
         checkActive()
-        if (!isTrap(window.selectedItem) || window.selectedItem.count !== count || window.slots[source] != null) {
-          throw new Error('Не удалось взять стак «Трапка» из инвентаря.')
+        if (!isNetheriteScrap(window.selectedItem) || window.selectedItem.count !== count || window.slots[source] != null) {
+          throw new Error('Не удалось взять незеритовый лом из инвентаря.')
         }
         // Возвращаем остаток в освободившийся слот, прежде чем нажать галочку.
         sourceSlot = source
       }
       const carried = window.selectedItem
-      if (!isTrap(carried) || carried.count < 1) throw new Error('На курсоре оказался неожиданный предмет.')
+      if (!isNetheriteScrap(carried) || carried.count < 1) throw new Error('На курсоре оказался неожиданный предмет.')
       const remaining = carried.count - 1
       await click(slot, 1)
       checkActive()
       const listed = window.slots[slot]
-      if (!isTrap(listed) || listed.count !== 1 ||
+      if (!isNetheriteScrap(listed) || listed.count !== 1 ||
           (remaining === 0 ? window.selectedItem != null :
-            !isTrap(window.selectedItem) || window.selectedItem.count !== remaining)) {
-        throw new Error('Не удалось подтвердить, что в слот положена ровно одна «Трапка».')
+            !isNetheriteScrap(window.selectedItem) || window.selectedItem.count !== remaining)) {
+        throw new Error('Не удалось подтвердить, что в слоте ровно одна единица незеритового лома.')
       }
       filled.add(slot)
     }
 
     if (window.selectedItem) {
       const remaining = window.selectedItem.count
-      if (!isTrap(window.selectedItem) || window.slots[sourceSlot] != null) {
+      if (!isNetheriteScrap(window.selectedItem) || window.slots[sourceSlot] != null) {
         throw new Error('Не удалось безопасно вернуть остаток стака.')
       }
       await click(sourceSlot, 0)
       checkActive()
-      if (window.selectedItem || !isTrap(window.slots[sourceSlot]) ||
+      if (window.selectedItem || !isNetheriteScrap(window.slots[sourceSlot]) ||
           window.slots[sourceSlot].count !== remaining) throw new Error('Остаток стака не вернулся в инвентарь.')
     }
     if (!filled.size) return { error: '📦 В инвентаре нет трапок.' }
@@ -121,7 +121,7 @@ async function fillTrapSale (bot, window, isActive) {
     checkActive()
     const valid = saleSlots.every((original, slot) => {
       const item = window.slots[slot]
-      if (filled.has(slot)) return isTrap(item) && item.count === 1
+      if (filled.has(slot)) return isNetheriteScrap(item) && item.count === 1
       return original == null ? item == null : isBlocked(item)
     })
     if (!valid || window.selectedItem || !isConfirm(window.slots[CONFIRM_SLOT])) {
@@ -132,7 +132,7 @@ async function fillTrapSale (bot, window, isActive) {
     return { error: INVALID_SLOTS }
   }
 
-  const remaining = window.slots.slice(54, 90).reduce((total, item) => total + (isTrap(item) ? item.count : 0), 0)
+  const remaining = window.slots.slice(54, 90).reduce((total, item) => total + (isNetheriteScrap(item) ? item.count : 0), 0)
   let timeout
   let onServerClose
   const serverClosed = new Promise(resolve => {

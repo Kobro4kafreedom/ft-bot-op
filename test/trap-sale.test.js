@@ -63,9 +63,18 @@ test('sellgui пропускает занятое меню и запрещает
   assert.equal(bad.clicks.some(([slot]) => slot === 50), false)
 })
 
-test('sellgui игнорирует лом без нужного названия', async () => {
+test('sellgui выставляет незеритовый лом с любым названием или без него', async () => {
+  for (const customName of ['Другое название', undefined]) {
+    const { window, bot, clicks } = sale(1, 59)
+    window.slots[54] = { name: 'minecraft:netherite_scrap', customName, count: 59 }
+    assert.deepEqual(await fillTrapSale(bot, window, () => true), { count: 1, remaining: 58 })
+    assert.deepEqual(clicks, [[54, 0], [0, 1], [54, 0], [50, 0]])
+  }
+})
+
+test('sellgui пропускает предметы другого типа, даже с названием «Трапка»', async () => {
   const { window, bot, clicks } = sale(1, 59)
-  window.slots[54].customName = 'Другое название'
+  window.slots[54].name = 'netherite_ingot'
   assert.match((await fillTrapSale(bot, window, () => true)).error, /в инвентаре нет трапок/i)
   assert.deepEqual(clicks, [])
 })
