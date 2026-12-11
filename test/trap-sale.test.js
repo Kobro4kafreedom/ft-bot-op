@@ -211,3 +211,13 @@ test('sellgui распознаёт бумажную кнопку FunTime по н
   assert.deepEqual(clicks.at(-1), [50, 0])
   assert.equal(clicks.some(([slot]) => slot === 49), false)
 })
+
+test('режим одного лота заполняет только один свободный слот', async () => {
+  const { window, bot, clicks } = sale(45, 59)
+  const result = await fillTrapSale(bot, window, () => true, 1)
+  assert.equal(result.count, 1)
+  assert.equal(window.slots[0].count, 1)
+  assert.equal(window.slots[1], null)
+  assert.equal(window.slots[54].count, 58)
+  assert.deepEqual(clicks.at(-1), [50, 0])
+})

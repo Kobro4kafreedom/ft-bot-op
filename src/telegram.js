@@ -274,19 +274,23 @@ function createTelegram (cfg, mc) {
     const reply = value => ctx.reply(value)
     if (isOwner(id)) {
       const chat = ctx.chat.id
-      if (/^(?:\/?трапки|trap)$/i.test(text)) {
-        trapPricePrompts.set(chat, Date.now() + 120_000)
-        return reply('Введи цену за одну «Трапку» целым числом. Например: 899999.')
+      const trapCommand = /^(?:\/?трапки|trap)(?:\s+(1))?$/i.exec(text)
+      if (trapCommand) {
+        const single = Boolean(trapCommand[1])
+        trapPricePrompts.set(chat, { deadline: Date.now() + 120_000, single })
+        return reply(single
+          ? 'Введи цену. Выставлю только одну единицу незеритового лома.'
+          : 'Введи цену за одну «Трапку» целым числом. Например: 899999.')
       }
-      const deadline = trapPricePrompts.get(chat)
-      if (deadline && Date.now() > deadline) trapPricePrompts.delete(chat)
-      else if (deadline && !c && !text.startsWith('/')) {
+      const prompt = trapPricePrompts.get(chat)
+      if (prompt && Date.now() > prompt.deadline) trapPricePrompts.delete(chat)
+      else if (prompt && !c && !text.startsWith('/')) {
         if (!/^[1-9]\d*$/.test(text) || !Number.isSafeInteger(Number(text))) {
           return reply('Укажи целую положительную цену за одну «Трапку».')
         }
         trapPricePrompts.delete(chat)
         if (mc.waitingForCaptcha) return reply('Сначала пройди капчу. Затем снова напиши «трапки».')
-        const result = await mc.sellTraps(text)
+        const result = await mc.sellTraps(text, prompt.single ? 1 : undefined)
         if (result.error) return reply(result.error)
         return reply(fmt.trapSale(result, text))
       }

@@ -281,7 +281,7 @@ class McSession extends EventEmitter {
     }, 'аукциона')
   }
 
-  async sellTraps (price) {
+  async sellTraps (price, maxLots) {
     if (!/^[1-9]\d*$/.test(price) || !Number.isSafeInteger(Number(price))) {
       return { error: 'Укажи целую положительную цену за штуку.' }
     }
@@ -298,25 +298,29 @@ class McSession extends EventEmitter {
     }, 'личного аукциона')
 
     this.trapSaleRunning = true
-    let serverMessage
+    const serverMessages = new Set()
     const onMessage = (message, position) => {
+      if (position !== 'system' && position !== 'game_info') return
       const text = String(message).replace(/§./g, '').trim()
-      if (position === 'system' &&
-          /аукцион|лот|выстав|продаж|лимит|предмет|нельзя|не удалось|подождите/i.test(text)) {
-        serverMessage = text.slice(0, 250)
-      }
+      if (!/аукцион|лот|выстав|продаж|лимит|предмет|нельзя|не удалось|подождите|цен[аыуе]|дорог|превыш|запрещ|невозмож|ошиб/i.test(text)) return
+      if (serverMessages.size < 4) serverMessages.add(text.slice(0, 250))
+    }
+    const onActionBar = message => onMessage(message, 'game_info')
+    const withServerMessages = result => {
+      if (result.error && serverMessages.size) result.error += `\nОтвет сервера: ${[...serverMessages].join(' / ')}`
+      return result
     }
     try {
       const before = await readAuction()
       if (before.error) return { error: `⚠️ Продажа отменена: ${before.error} для проверки исходных лотов.` }
 
       bot.on('messagestr', onMessage)
+      bot.on('actionBar', onActionBar)
       const pending = await this._captureMenu(`/ah sellgui ${price}`, window => {
         if (!saleMenuMatches(window, price)) return null
-        return isActive => fillTrapSale(bot, window, isActive)
+        return isActive => fillTrapSale(bot, window, isActive, maxLots)
       }, 'продажи')
-      bot.removeListener('messagestr', onMessage)
-      if (pending.error) return pending
+      if (pending.error) return withServerMessages(pending)
 
       await new Promise(resolve => setTimeout(resolve, 600))
       if (this.bot !== bot) return { error: '⚠️ Бот переподключился. Проверь аукцион перед повтором.' }
@@ -326,11 +330,11 @@ class McSession extends EventEmitter {
         : verifyTrapSale(before, after, pending.count)
       if (result.error) {
         result.error += `\nКнопка подтверждения: ${pending.confirmation}.`
-        if (serverMessage) result.error += `\nОтвет сервера: ${serverMessage}`
       }
-      return result
+      return withServerMessages(result)
     } finally {
       bot.removeListener('messagestr', onMessage)
+      bot.removeListener('actionBar', onActionBar)
       this.trapSaleRunning = false
     }
   }

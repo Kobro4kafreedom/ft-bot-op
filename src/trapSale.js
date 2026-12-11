@@ -83,7 +83,7 @@ function verifyTrapSale (before, after, count) {
 
 const INVALID_SLOTS = '⚠️ Продажа отменена. Не удалось подтвердить корректность заполнения слотов.'
 
-async function fillTrapSale (bot, window, isActive) {
+async function fillTrapSale (bot, window, isActive, maxLots = SALE_SLOTS) {
   const saleSlots = window.slots.slice(0, SALE_SLOTS)
   if (saleSlots.every(isBlocked)) return { error: '⛔ Все слоты аукциона заняты.' }
   if (window.selectedItem) return { error: `${INVALID_SLOTS} На курсоре уже есть предмет.` }
@@ -202,6 +202,7 @@ async function fillTrapSale (bot, window, isActive) {
         () => `Слот ${slot + 1} после переноса: ${slotDescription(window.slots[slot])}. На курсоре: ${slotDescription(window.selectedItem)}.`
       )
       filled.add(slot)
+      if (filled.size === maxLots) break
     }
     if (!filled.size) return { error: '📦 В инвентаре нет трапок.' }
 
