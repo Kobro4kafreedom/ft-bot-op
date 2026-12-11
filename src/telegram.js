@@ -14,7 +14,7 @@ const HELP = [
   '/report menu ник — скриншоты репортов', '/ah — снимок аукциона Kobro4ka_freedom', 'stst — изображение скорборда', 'фильтры — фильтры игрового чата',
   'wanted ник / hist ник / dupeip ник — проверки игрока',
   'Бан/варн запрашивают причину; разбан/анварн выполняются сразу.',
-  'Просто отправь ник игрока — откроется карточка с действиями.',
+  'Владелец: ник PlayerName — карточка игрока; обычный текст отправляется в игровой чат. Помощники могут отправлять ник без префикса.',
   'Главный админ: /dash, /tink, /web_status; /grant @username, /revoke @username, /access.',
   'Помощники получают доступ к карточкам и модерации; действия помощников видит главный админ.'
 ].join('\n')
@@ -269,15 +269,16 @@ function createTelegram (cfg, mc) {
     const text = String(ctx.message.text || '').trim()
     const c = parseCommand(text)
     const reply = value => ctx.reply(value)
-    if (isOwner(id) && filterInput && !text.startsWith('/')) {
+    if (isOwner(id) && filterInput && filterInput.chat === ctx.chat.id && !text.startsWith('/')) {
       const word = text.replace(/\s+/g, ' ').trim()
-      const page = filterInput.page
-      filterInput = null
+      const menu = filterInput
       if (!word) return reply('Пустой фильтр не добавлен.')
       if (word.length > 40) return reply('Фильтр должен быть не длиннее 40 символов.')
       if ((mc.chatFilters || []).some(w => w.toLowerCase() === word.toLowerCase())) return reply('Такой фильтр уже есть.')
       mc.chatFilters = [...(mc.chatFilters || []), word]; saveFilters()
-      return reply(`Фильтр «${word}» добавлен. Страница: ${page + 1}.`)
+      filterInput = null
+      await ctx.deleteMessage().catch(e => console.error('[tg] delete filter input:', e.message))
+      return showFilters(menu, Math.floor((mc.chatFilters.length - 1) / 6))
     }
     const panel = panelFor(id)
     if (!text) return
@@ -366,7 +367,10 @@ function createTelegram (cfg, mc) {
         }
       }
     }
-    if (await panel.onNick(text)) return
+    if (/^ник\s+/i.test(text)) {
+      if (await panel.onNick(text.replace(/^ник\s+/i, ''))) return
+      return reply('Укажи корректный ник игрока.')
+    }
     const r = mc.handleText(text)
     if (r) return reply(r)
   })
@@ -377,7 +381,7 @@ function createTelegram (cfg, mc) {
     const total = Math.max(1, Math.ceil(words.length / size))
     page = Math.max(0, Math.min(page, total - 1))
     const displayed = words.slice(page * size, (page + 1) * size)
-    const rows = displayed.map(w => [{ text: `✖ ${w}`.slice(0, 60), callback_data: `filter_remove|${w}` }])
+    const rows = displayed.map(w => [{ text: `✖ ${w}`.slice(0, 60), callback_data: `filter_remove|${words.indexOf(w)}` }])
     const controls = [{ text: '➕ Добавить', callback_data: `filter_add|${page}` }]
     if (page > 0) controls.unshift({ text: '◀', callback_data: `filter_page|${page - 1}` })
     if (page + 1 < total) controls.push({ text: '▶', callback_data: `filter_page|${page + 1}` })
@@ -393,24 +397,15 @@ function createTelegram (cfg, mc) {
     const page = Number(value) || 0
     await ctx.answerCbQuery()
     if (kind === 'add') {
-      filterInput = { page, chat: ctx.chat.id }
+      filterInput = { page, chat: ctx.chat.id, id: ctx.callbackQuery.message.message_id }
       return ctx.editMessageText('Напиши слово или фразу для фильтра.', Markup.inlineKeyboard([[Markup.button.callback('✖ Отмена', `filter_page|${page}`)]]))
     }
     if (kind === 'remove') {
-      mc.chatFilters = (mc.chatFilters || []).filter(w => w !== value)
+      mc.chatFilters = (mc.chatFilters || []).filter((w, i) => i !== Number(value))
       saveFilters()
     }
     filterInput = null
-    const words = mc.chatFilters || []
-    const total = Math.max(1, Math.ceil(words.length / 6))
-    const p = kind === 'page' ? page : Math.min(page, total - 1)
-    const shown = words.slice(p * 6, (p + 1) * 6)
-    const rows = shown.map(w => [{ text: `✖ ${w}`.slice(0, 60), callback_data: `filter_remove|${w}` }])
-    const controls = [{ text: '➕ Добавить', callback_data: `filter_add|${p}` }]
-    if (p > 0) controls.unshift({ text: '◀', callback_data: `filter_page|${p - 1}` })
-    if (p + 1 < total) controls.push({ text: '▶', callback_data: `filter_page|${p + 1}` })
-    rows.push(controls)
-    return ctx.editMessageText(['💬 Фильтры чата', ...shown.map(w => `• ${w}`), words.length ? 'Нажми на фильтр, чтобы удалить.' : 'Фильтров пока нет.', `${p + 1}/${total}`].join('\n'), { reply_markup: { inline_keyboard: rows } })
+    return showFilters({ chat: ctx.chat.id, id: ctx.callbackQuery.message.message_id }, kind === 'page' ? page : Math.floor(page / 6))
   })
 
   tg.action(/^revoke\|(\d+)$/, async ctx => {
