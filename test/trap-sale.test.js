@@ -110,3 +110,32 @@ test('уведомление о продаже использует цену з�
     'Осталось в инвентаре: 21 шт.'
   ].join('\n'))
 })
+
+test('sellgui распознаёт кнопки ресурс-пака по фиксированным позициям', async () => {
+  const { window, bot, clicks } = sale(1, 59)
+  window.slots[48] = { name: 'paper', count: 1 }
+  window.slots[50] = { name: 'paper', count: 1 }
+  assert.deepEqual(await fillTrapSale(bot, window, () => true), { count: 1, remaining: 58 })
+  assert.deepEqual(clicks.at(-1), [50, 0])
+})
+
+test('sellgui ждёт обновления слота от сервера', async () => {
+  const { window, bot } = sale(1, 59)
+  const click = bot.clickWindow.bind(bot)
+  bot.clickWindow = async (slot, button) => {
+    if (button === 1) {
+      setTimeout(() => click(slot, button), 60)
+      return
+    }
+    await click(slot, button)
+  }
+  assert.deepEqual(await fillTrapSale(bot, window, () => true), { count: 1, remaining: 58 })
+})
+
+test('sellgui не нажимает пустой слот подтверждения', async () => {
+  const { window, bot, clicks } = sale(1, 59)
+  window.slots[48] = { name: 'paper', count: 1 }
+  window.slots[50] = null
+  assert.match((await fillTrapSale(bot, window, () => true)).error, /кнопка подтверждения/i)
+  assert.equal(clicks.some(([slot]) => slot === 50), false)
+})

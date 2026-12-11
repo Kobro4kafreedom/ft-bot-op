@@ -2,6 +2,7 @@ const { toPlain, unwrapNbt } = require('./text')
 const { log } = require('./log')
 
 const SALE_SLOTS = 45
+const CANCEL_SLOT = 48
 const CONFIRM_SLOT = 50 // шестой ряд, шестая колонка
 const nameOf = item => item?.name?.replace(/^minecraft:/, '')
 const labelOf = item => toPlain(
@@ -12,9 +13,20 @@ const labelOf = item => toPlain(
 ).trim()
 
 const isNetheriteScrap = item => nameOf(item) === 'netherite_scrap'
-const isBlocked = item => nameOf(item) === 'gray_dye'
+const isBlocked = item => ['gray_dye', 'light_gray_dye'].includes(nameOf(item))
 const isConfirm = item => /^(?:lime|green)_(?:dye|wool|concrete|terracotta|stained_glass(?:_pane)?)$/.test(nameOf(item)) ||
   /^(?:подтвердить(?: продажу)?|выставить(?: предметы)?|продать(?: предметы)?)$/i.test(labelOf(item).replace(/^[✔✓✅\s]+/u, ''))
+
+function confirmButtonPresent (window) {
+  const confirm = window.slots[CONFIRM_SLOT]
+  if (isConfirm(confirm)) return true
+  const cancel = window.slots[CANCEL_SLOT]
+  // Ресурс-пак рисует свои кнопки. В проверенном окне продажи
+  // их позиции фиксированы, даже если у иконок обычные серверные имена.
+  return Boolean(nameOf(confirm) && nameOf(cancel) &&
+    ![confirm, cancel].some(item => isBlocked(item) || isNetheriteScrap(item)) &&
+    !/отмен|назад|выход/i.test(labelOf(confirm)))
+}
 
 function saleMenuMatches (window, price) {
   const title = toPlain(window.title)
@@ -28,9 +40,10 @@ const INVALID_SLOTS = '⚠️ Продажа отменена. Не удалос
 async function fillTrapSale (bot, window, isActive) {
   const saleSlots = window.slots.slice(0, SALE_SLOTS)
   if (saleSlots.every(isBlocked)) return { error: '⛔ Все слоты аукциона заняты.' }
-  if (window.selectedItem || !saleSlots.every(item => item == null || isBlocked(item)) ||
-      !isConfirm(window.slots[CONFIRM_SLOT])) {
-    return { error: INVALID_SLOTS }
+  if (window.selectedItem) return { error: `${INVALID_SLOTS} На курсоре уже есть предмет.` }
+  const unexpected = saleSlots.findIndex(item => item != null && !isBlocked(item))
+  if (unexpected >= 0) {
+    return { error: `${INVALID_SLOTS} В слоте ${unexpected + 1} неожиданный предмет: ${nameOf(saleSlots[unexpected])}.` }
   }
 
   const filled = new Set()
@@ -39,6 +52,16 @@ async function fillTrapSale (bot, window, isActive) {
     if (!isActive() || bot.currentWindow !== window || bot._client.state !== 'play') {
       throw new Error('Меню продажи закрылось или сервер сменился.')
     }
+  }
+
+  async function waitForSlots (matches, reason) {
+    for (let attempt = 0; attempt < 8; attempt++) {
+      checkActive()
+      if (matches()) return
+      await new Promise(resolve => setTimeout(resolve, 50))
+    }
+    checkActive()
+    if (!matches()) throw new Error(typeof reason === 'function' ? reason() : reason)
   }
 
   async function click (slot, button) {
@@ -83,10 +106,10 @@ async function fillTrapSale (bot, window, isActive) {
         if (source < 0) break
         const count = window.slots[source].count
         await click(source, 0)
-        checkActive()
-        if (!isNetheriteScrap(window.selectedItem) || window.selectedItem.count !== count || window.slots[source] != null) {
-          throw new Error('Не удалось взять незеритовый лом из инвентаря.')
-        }
+        await waitForSlots(
+          () => isNetheriteScrap(window.selectedItem) && window.selectedItem.count === count && window.slots[source] == null,
+          'Не удалось взять незеритовый лом из инвентаря.'
+        )
         // Возвращаем остаток в освободившийся слот, прежде чем нажать галочку.
         sourceSlot = source
       }
@@ -94,13 +117,15 @@ async function fillTrapSale (bot, window, isActive) {
       if (!isNetheriteScrap(carried) || carried.count < 1) throw new Error('На курсоре оказался неожиданный предмет.')
       const remaining = carried.count - 1
       await click(slot, 1)
-      checkActive()
-      const listed = window.slots[slot]
-      if (!isNetheriteScrap(listed) || listed.count !== 1 ||
-          (remaining === 0 ? window.selectedItem != null :
-            !isNetheriteScrap(window.selectedItem) || window.selectedItem.count !== remaining)) {
-        throw new Error('Не удалось подтвердить, что в слоте ровно одна единица незеритового лома.')
-      }
+      await waitForSlots(() => {
+        const listed = window.slots[slot]
+        const cursor = window.selectedItem
+        return isNetheriteScrap(listed) && listed.count === 1 &&
+          (remaining === 0 ? cursor == null : isNetheriteScrap(cursor) && cursor.count === remaining)
+      }, () => {
+        const item = window.slots[slot]
+        return `Слот ${slot + 1}: ${item ? `${nameOf(item)} × ${item.count}` : 'пусто'}. На курсоре: ${window.selectedItem?.count ?? 0}, ожидалось ${remaining}.`
+      })
       filled.add(slot)
     }
 
@@ -124,12 +149,13 @@ async function fillTrapSale (bot, window, isActive) {
       if (filled.has(slot)) return isNetheriteScrap(item) && item.count === 1
       return original == null ? item == null : isBlocked(item)
     })
-    if (!valid || window.selectedItem || !isConfirm(window.slots[CONFIRM_SLOT])) {
-      throw new Error('Проверка слотов перед подтверждением не прошла.')
+    if (!valid || window.selectedItem) {
+      throw new Error('Содержимое слотов изменилось перед подтверждением.')
     }
+    if (!confirmButtonPresent(window)) throw new Error('Кнопка подтверждения в слоте 51 недоступна.')
   } catch (e) {
     log('[mc] проверка слотов продажи:', e.message)
-    return { error: INVALID_SLOTS }
+    return { error: `${INVALID_SLOTS} ${e.message}` }
   }
 
   const remaining = window.slots.slice(54, 90).reduce((total, item) => total + (isNetheriteScrap(item) ? item.count : 0), 0)
