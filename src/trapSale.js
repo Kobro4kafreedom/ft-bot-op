@@ -16,18 +16,26 @@ const labelOf = item => toPlain(
 
 const isNetheriteScrap = item => nameOf(item) === 'netherite_scrap'
 const isBlocked = item => ['gray_dye', 'light_gray_dye'].includes(nameOf(item))
-const isConfirm = item => /^(?:lime|green)_(?:dye|wool|concrete|terracotta|stained_glass(?:_pane)?)$/.test(nameOf(item)) ||
-  /^(?:подтвердить(?: продажу)?|выставить(?: предметы)?|продать(?: предметы)?)$/i.test(labelOf(item).replace(/^[✔✓✅\s]+/u, ''))
+const isGreenControl = item => /^(?:lime|green)_(?:dye|wool|concrete|terracotta|stained_glass(?:_pane)?)$/.test(nameOf(item))
+const cancelLabel = item => /отмен|назад|выход|cancel|back/i.test(labelOf(item))
+const confirmLabel = item => /^(?:[✔✓✅]\s*|(?:нажми(?:те)?(?:,? чтобы)?\s+)?(?:подтвердить|подтверждение|выставить|продать|confirm|list items)(?:\s|[.!:]|$))/i.test(labelOf(item))
 
-function confirmButtonPresent (window) {
-  const confirm = window.slots[CONFIRM_SLOT]
-  if (isConfirm(confirm)) return true
+function findConfirmSlot (window) {
+  const candidates = []
+  for (let slot = SALE_SLOTS; slot < INVENTORY_START; slot++) {
+    const item = window.slots[slot]
+    if (item && !isBlocked(item) && !isNetheriteScrap(item) && !cancelLabel(item)) candidates.push(slot)
+  }
+
+  const labeled = candidates.filter(slot => confirmLabel(window.slots[slot]))
+  if (labeled.length) return labeled.length === 1 ? labeled[0] : null
+  const green = candidates.filter(slot => isGreenControl(window.slots[slot]))
+  if (green.length) return green.length === 1 ? green[0] : null
+
+  // Иконки ресурс-пака могут использовать один и тот же базовый предмет.
   const cancel = window.slots[CANCEL_SLOT]
-  // Ресурс-пак рисует свои кнопки. В проверенном окне продажи
-  // их позиции фиксированы, даже если у иконок обычные серверные имена.
-  return Boolean(nameOf(confirm) && nameOf(cancel) &&
-    ![confirm, cancel].some(item => isBlocked(item) || isNetheriteScrap(item)) &&
-    !/отмен|назад|выход/i.test(labelOf(confirm)))
+  return candidates.includes(CONFIRM_SLOT) && nameOf(cancel) && !isBlocked(cancel) &&
+    !isNetheriteScrap(cancel) ? CONFIRM_SLOT : null
 }
 
 function saleMenuMatches (window, price) {
@@ -163,6 +171,7 @@ async function fillTrapSale (bot, window, isActive) {
     return true
   }
 
+  let confirmSlot
   try {
     for (let slot = 0; slot < SALE_SLOTS; slot++) {
       if (saleSlots[slot] != null) continue
@@ -193,7 +202,13 @@ async function fillTrapSale (bot, window, isActive) {
       throw new Error(`Слот ${mismatch + 1} изменился перед подтверждением: ${slotDescription(window.slots[mismatch])}.`)
     }
     if (window.selectedItem) throw new Error('Перед подтверждением на курсоре оказался предмет.')
-    if (!confirmButtonPresent(window)) throw new Error('Кнопка подтверждения в слоте 51 недоступна.')
+    confirmSlot = findConfirmSlot(window)
+    if (confirmSlot == null) {
+      const row = window.slots.slice(SALE_SLOTS, INVENTORY_START)
+        .map((item, index) => `${SALE_SLOTS + index}: ${nameOf(item) || 'пусто'} ${labelOf(item)}`).join(' | ')
+      log('[mc] sellgui: нижний ряд:', row)
+      throw new Error('Не удалось однозначно определить кнопку подтверждения в нижнем ряду.')
+    }
   } catch (e) {
     log('[mc] проверка слотов продажи:', e.message)
     return { error: `${INVALID_SLOTS} ${e.message}` }
@@ -208,16 +223,22 @@ async function fillTrapSale (bot, window, isActive) {
     bot._client.on('close_window', onServerClose)
     timeout = setTimeout(() => resolve(false), 2500)
   })
+  const control = window.slots[confirmSlot]
+  const button = `${confirmSlot + 1} (${nameOf(control)}${labelOf(control) ? `, ${labelOf(control)}` : ''})`
+  let confirmation = `слот ${button}, отправку клика не удалось подтвердить`
   try {
-    await click(CONFIRM_SLOT, 0)
-    await serverClosed
+    log(`[mc] sellgui: нажимаю галочку в слоте ${button}, индекс протокола ${confirmSlot}, одиночных лотов ${filled.size}`)
+    await click(confirmSlot, 0)
+    const closed = await serverClosed
+    confirmation = `слот ${button}, клик отправлен, сервер ${closed ? 'закрыл меню' : 'не закрыл меню в течение 2,5 с'}`
+    log(`[mc] sellgui: ${confirmation}`)
   } catch (e) {
     log('[mc] подтверждение продажи:', e.message)
   } finally {
     clearTimeout(timeout)
     bot._client.removeListener('close_window', onServerClose)
   }
-  return { count: filled.size }
+  return { count: filled.size, confirmation }
 }
 
 module.exports = { saleMenuMatches, fillTrapSale, auctionScrapSnapshot, verifyTrapSale }

@@ -324,7 +324,10 @@ class McSession extends EventEmitter {
       const result = after.error
         ? { error: `⚠️ Не удалось проверить выставление: ${after.error}. Проверь аукцион перед повтором.` }
         : verifyTrapSale(before, after, pending.count)
-      if (result.error && serverMessage) result.error += `\nОтвет сервера: ${serverMessage}`
+      if (result.error) {
+        result.error += `\nКнопка подтверждения: ${pending.confirmation}.`
+        if (serverMessage) result.error += `\nОтвет сервера: ${serverMessage}`
+      }
       return result
     } finally {
       bot.removeListener('messagestr', onMessage)
