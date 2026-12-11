@@ -1,5 +1,7 @@
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
+const { EventEmitter } = require('node:events')
+const { trapSale } = require('../src/messages')
 const { fillTrapSale, saleMenuMatches } = require('../src/trapSale')
 
 function sale (free, count) {
@@ -8,14 +10,17 @@ function sale (free, count) {
   slots.fill({ name: 'gray_dye', count: 1 }, free, 45)
   slots[50] = { name: 'lime_dye', count: 1 }
   slots[54] = trap(count)
-  const window = { slots, inventoryStart: 54, title: { text: 'Продажа: $899,999' }, selectedItem: null }
+  const window = { id: 1, slots, inventoryStart: 54, title: { text: 'Продажа: $899,999' }, selectedItem: null }
   const clicks = []
   const bot = {
     currentWindow: window,
-    _client: { state: 'play' },
+    _client: Object.assign(new EventEmitter(), { state: 'play' }),
     async clickWindow (slot, button) {
       clicks.push([slot, button])
-      if (slot === 50) return
+      if (slot === 50) {
+        this._client.emit('close_window', { windowId: window.id })
+        return
+      }
       if (button === 1) {
         slots[slot] = trap(1)
         if (--window.selectedItem.count === 0) window.selectedItem = null
@@ -38,7 +43,7 @@ test('sellgui распознаётся по цене и размеру окна'
 
 test('sellgui кладёт по одной «Трапке», возвращает остаток и нажимает галочку', async () => {
   const { window, bot, clicks } = sale(2, 59)
-  assert.deepEqual(await fillTrapSale(bot, window, () => true), { count: 2 })
+  assert.deepEqual(await fillTrapSale(bot, window, () => true), { count: 2, remaining: 57 })
   assert.deepEqual(clicks, [[54, 0], [0, 1], [1, 1], [54, 0], [50, 0]])
   assert.equal(window.slots[54].count, 57)
 })
@@ -61,7 +66,7 @@ test('sellgui пропускает занятое меню и запрещает
 test('sellgui игнорирует лом без нужного названия', async () => {
   const { window, bot, clicks } = sale(1, 59)
   window.slots[54].customName = 'Другое название'
-  assert.match((await fillTrapSale(bot, window, () => true)).error, /в инвентаре нет/i)
+  assert.match((await fillTrapSale(bot, window, () => true)).error, /в инвентаре нет трапок/i)
   assert.deepEqual(clicks, [])
 })
 
@@ -79,9 +84,20 @@ test('sellgui сохраняет компоненты предмета при п
   }
   const click = bot.clickWindow
   bot.clickWindow = async (slot, button) => {
-    if (button === 0) return click(slot, button)
+    if (button === 0) return click.call(bot, slot, button)
     window.acceptClick({ slot, mouseButton: button })
     assert.deepEqual(window.slots[slot].components, [component])
   }
-  assert.deepEqual(await fillTrapSale(bot, window, () => true), { count: 1 })
+  assert.deepEqual(await fillTrapSale(bot, window, () => true), { count: 1, remaining: 58 })
+})
+
+
+test('уведомление о продаже использует цену за штуку, точную сумму и остаток', () => {
+  assert.equal(trapSale({ count: 38, remaining: 21 }, '899999'), [
+    '✅ Трапки выставлены на аукцион',
+    'Количество: 38 шт.',
+    'Цена за штуку: 899 999 $',
+    'Общая стоимость: 34 199 962 $',
+    'Осталось в инвентаре: 21 шт.'
+  ].join('\n'))
 })

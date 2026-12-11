@@ -288,7 +288,7 @@ function createTelegram (cfg, mc) {
         if (mc.waitingForCaptcha) return reply('Сначала пройди капчу. Затем снова напиши «трапки».')
         const result = await mc.sellTraps(text)
         if (result.error) return reply(result.error)
-        return reply(`Отправил подтверждение продажи. Лотов: ${result.count}. Цена за штуку: ${text}.`)
+        return reply(fmt.trapSale(result, text))
       }
     }
     if (isOwner(id) && c?.type === 'filters') {

@@ -1,4 +1,5 @@
 const { toPlain, unwrapNbt } = require('./text')
+const { log } = require('./log')
 
 const SALE_SLOTS = 45
 const CONFIRM_SLOT = 50 // шестой ряд, шестая колонка
@@ -22,12 +23,14 @@ function saleMenuMatches (window, price) {
     window.inventoryStart === 54 && Array.isArray(window.slots) && window.slots.length >= 90
 }
 
+const INVALID_SLOTS = '⚠️ Продажа отменена. Не удалось подтвердить корректность заполнения слотов.'
+
 async function fillTrapSale (bot, window, isActive) {
   const saleSlots = window.slots.slice(0, SALE_SLOTS)
-  if (saleSlots.every(isBlocked)) return { error: 'Все слоты аукциона заняты.' }
+  if (saleSlots.every(isBlocked)) return { error: '⛔ Все слоты аукциона заняты.' }
   if (window.selectedItem || !saleSlots.every(item => item == null || isBlocked(item)) ||
       !isConfirm(window.slots[CONFIRM_SLOT])) {
-    return { error: 'Не удалось проверить слоты или кнопку подтверждения. Продажа отменена.' }
+    return { error: INVALID_SLOTS }
   }
 
   const filled = new Set()
@@ -111,7 +114,7 @@ async function fillTrapSale (bot, window, isActive) {
       if (window.selectedItem || !isTrap(window.slots[sourceSlot]) ||
           window.slots[sourceSlot].count !== remaining) throw new Error('Остаток стака не вернулся в инвентарь.')
     }
-    if (!filled.size) return { error: 'В инвентаре нет незеритового лома с названием «Трапка».' }
+    if (!filled.size) return { error: '📦 В инвентаре нет трапок.' }
 
     // Дождаться возможных исправлений слотов от сервера перед последней проверкой.
     await new Promise(resolve => setTimeout(resolve, 300))
@@ -125,15 +128,30 @@ async function fillTrapSale (bot, window, isActive) {
       throw new Error('Проверка слотов перед подтверждением не прошла.')
     }
   } catch (e) {
-    return { error: `${e.message} Продажа отменена.` }
+    log('[mc] проверка слотов продажи:', e.message)
+    return { error: INVALID_SLOTS }
   }
 
+  const remaining = window.slots.slice(54, 90).reduce((total, item) => total + (isTrap(item) ? item.count : 0), 0)
+  let timeout
+  let onServerClose
+  const serverClosed = new Promise(resolve => {
+    onServerClose = packet => {
+      if (packet.windowId === window.id) resolve(true)
+    }
+    bot._client.on('close_window', onServerClose)
+    timeout = setTimeout(() => resolve(false), 2500)
+  })
   try {
     await click(CONFIRM_SLOT, 0)
-    return { count: filled.size }
-  } catch {
-    return { error: 'Не удалось проверить результат подтверждения. Проверь аукцион перед повтором.' }
+    if (await serverClosed) return { count: filled.size, remaining }
+  } catch (e) {
+    log('[mc] подтверждение продажи:', e.message)
+  } finally {
+    clearTimeout(timeout)
+    bot._client.removeListener('close_window', onServerClose)
   }
+  return { error: '⚠️ Сервер не подтвердил результат продажи. Проверь аукцион перед повтором.' }
 }
 
 module.exports = { saleMenuMatches, fillTrapSale }

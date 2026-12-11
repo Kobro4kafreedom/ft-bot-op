@@ -13,7 +13,19 @@ function duration (ms) {
 
 const cut = (s, n = 300) => (String(s).length > n ? String(s).slice(0, n) + '…' : String(s))
 
+function trapSale ({ count, remaining }, price) {
+  const format = value => String(value).replace(/\B(?=(\d{3})+(?!\d))/g, ' ')
+  return [
+    '✅ Трапки выставлены на аукцион',
+    `Количество: ${count} шт.`,
+    `Цена за штуку: ${format(price)} $`,
+    `Общая стоимость: ${format(BigInt(price) * BigInt(count))} $`,
+    `Осталось в инвентаре: ${remaining} шт.`
+  ].join('\n')
+}
+
 module.exports = {
+  trapSale,
   LINE,
 
   connecting: '🔄 Подключаюсь…',
