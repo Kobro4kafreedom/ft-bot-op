@@ -269,6 +269,14 @@ function createTelegram (cfg, mc) {
     const text = String(ctx.message.text || '').trim()
     const c = parseCommand(text)
     const reply = value => ctx.reply(value)
+    if (isOwner(id) && c?.type === 'filters') {
+      const menu = filterInput?.chat === ctx.chat.id ? filterInput : null
+      filterInput = null
+      if (menu) {
+        try { return await showFilters(menu, menu.page) } catch (e) { console.error('[tg] restore filters:', e.message) }
+      }
+      return showFilters(ctx)
+    }
     if (isOwner(id) && filterInput && filterInput.chat === ctx.chat.id && !text.startsWith('/')) {
       const word = text.replace(/\s+/g, ' ').trim()
       const menu = filterInput
@@ -346,7 +354,6 @@ function createTelegram (cfg, mc) {
     }
     if (c?.type === 'farm') return reply(mc.toggleFarm())
     if (c?.type === 'stats') return openLiveMenu(ctx, 'stats')
-    if (c?.type === 'filters') return showFilters(ctx)
     if (await panel.onReason(text, ref(ctx.chat.id, ctx.message))) return
     if (c) {
       switch (c.type) {
@@ -384,7 +391,7 @@ function createTelegram (cfg, mc) {
     if (page + 1 < total) controls.push({ text: '▶', callback_data: `filter_page|${page + 1}` })
     rows.push(controls)
     const body = ['💬 Фильтры чата', note, ...displayed.map(w => `• ${w}`), words.length ? 'Нажми на фильтр, чтобы удалить.' : 'Фильтров пока нет.', `${page + 1}/${total}`].filter(Boolean).join('\n')
-    if (ctxOrRef.editMessageText) return ctxOrRef.reply(body, { reply_markup: { inline_keyboard: rows } })
+    if (typeof ctxOrRef.reply === 'function') return ctxOrRef.reply(body, { reply_markup: { inline_keyboard: rows } })
     return tg.telegram.editMessageText(ctxOrRef.chat, ctxOrRef.id, undefined, body, { reply_markup: { inline_keyboard: rows } })
   }
   let filterInput = null
