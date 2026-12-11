@@ -188,3 +188,26 @@ test('sellgui выбирает подписанную галочку, если �
   assert.deepEqual(clicks.at(-1), [51, 0])
   assert.equal(clicks.some(([slot]) => slot === 50), false)
 })
+
+test('sellgui распознаёт бумажную кнопку FunTime по названию и многострочной подсказке', async () => {
+  const { window, bot, clicks } = sale(1, 1)
+  window.slots[48] = { name: 'paper', customName: 'Отмена', count: 1 }
+  window.slots[49] = { name: 'paper', customName: 'Подтвердить', count: 1 }
+  window.slots[50] = {
+    name: 'minecraft:paper',
+    count: 1,
+    componentMap: new Map([
+      ['custom_name', { data: { type: 'compound', value: { text: { type: 'string', value: '\uE001Подтвердить' } } } }],
+      ['lore', { data: [
+        { text: '↪ Нажмите, чтобы подтвердить' },
+        { text: 'Выставит все предметы' },
+        { text: 'из меню на аукцион' }
+      ] }]
+    ])
+  }
+  const result = await fillTrapSale(bot, window, () => true)
+  assert.equal(result.count, 1)
+  assert.match(result.confirmation, /слот 51 \(paper, Подтвердить\)/)
+  assert.deepEqual(clicks.at(-1), [50, 0])
+  assert.equal(clicks.some(([slot]) => slot === 49), false)
+})

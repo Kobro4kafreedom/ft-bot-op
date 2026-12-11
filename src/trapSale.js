@@ -7,12 +7,19 @@ const INVENTORY_END = 90
 const CANCEL_SLOT = 48
 const CONFIRM_SLOT = 50 // шестой ряд, шестая колонка
 const nameOf = item => item?.name?.replace(/^minecraft:/, '')
-const labelOf = item => toPlain(
-  item?.componentMap?.get('custom_name')?.data ??
-  item?.customName ??
-  item?.componentMap?.get('item_name')?.data ??
+const cleanText = value => toPlain(value).replace(/[\p{Cf}\uE000-\uF8FF]/gu, '').trim()
+const labelOf = item => [
+  item?.componentMap?.get('custom_name')?.data,
+  item?.customName,
+  item?.componentMap?.get('item_name')?.data,
   unwrapNbt(item?.nbt)?.display?.Name
-).trim()
+].map(cleanText).find(Boolean) || ''
+
+function loreOf (item) {
+  const lore = unwrapNbt(item?.componentMap?.get('lore')?.data ?? item?.customLore ??
+    unwrapNbt(item?.nbt)?.display?.Lore)
+  return (Array.isArray(lore) ? lore : [lore]).map(cleanText).join(' ').replace(/\s+/g, ' ')
+}
 
 const isNetheriteScrap = item => nameOf(item) === 'netherite_scrap'
 const isBlocked = item => ['gray_dye', 'light_gray_dye'].includes(nameOf(item))
@@ -26,6 +33,13 @@ function findConfirmSlot (window) {
     const item = window.slots[slot]
     if (item && !isBlocked(item) && !isNetheriteScrap(item) && !cancelLabel(item)) candidates.push(slot)
   }
+
+  // На FunTime зелёная галочка отрисовывается ресурс-паком поверх minecraft:paper.
+  const papers = candidates.filter(slot => nameOf(window.slots[slot]) === 'paper')
+  const sellAll = papers.filter(slot => /выставит все предметы из меню на аукцион/i.test(loreOf(window.slots[slot])))
+  if (sellAll.length) return sellAll.length === 1 ? sellAll[0] : null
+  const confirmPapers = papers.filter(slot => /^подтвердить[.!]?$/i.test(labelOf(window.slots[slot])))
+  if (confirmPapers.length) return confirmPapers.length === 1 ? confirmPapers[0] : null
 
   const labeled = candidates.filter(slot => confirmLabel(window.slots[slot]))
   if (labeled.length) return labeled.length === 1 ? labeled[0] : null
