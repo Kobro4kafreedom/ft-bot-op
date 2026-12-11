@@ -70,8 +70,7 @@ function tooltip (item) {
   return rows
 }
 
-function windowPhoto (window) {
-  const end = window.inventoryStart
+function windowPhoto (window, end) {
   return prepareWindow({
     title: window.title,
     slots: window.slots.slice(0, end),

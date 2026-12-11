@@ -250,11 +250,11 @@ class McSession extends EventEmitter {
 
   auction () {
     return this._captureMenu('/ah Kobro4ka_freedom', window => {
-      const title = toPlain(window.title)
-      if (!/аукцион|auction|kobro4ka_freedom|предметы игрока/i.test(title) ||
-          !Array.isArray(window.slots) || !Number.isInteger(window.inventoryStart) ||
-          window.inventoryStart < 9 || window.inventoryStart > 54 || window.inventoryStart % 9 !== 0) return null
-      return () => ({ png: windowPhoto(window) })
+      if (!Array.isArray(window.slots) || reportMenu(window)) return null
+      // Auction titles can be localized or show only the active page.
+      const size = window.inventoryStart ?? window.slots.length - 36
+      if (!Number.isInteger(size) || size < 9 || size > 54 || size % 9 !== 0 || window.slots.length < size) return null
+      return () => ({ png: windowPhoto(window, size) })
     }, 'аукциона')
   }
 

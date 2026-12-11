@@ -238,9 +238,19 @@ function createTelegram (cfg, mc) {
   tg.command('quit', ctx => isOwner(ctx.from.id) ? ctx.reply(mc.stop() ? 'Выхожу с сервера…' : 'Я и так не на сервере.') : undefined)
   tg.command('ah', async ctx => {
     if (!isOwner(ctx.from.id)) return
-    const result = await mc.auction()
-    if (result.error) return ctx.reply(`⚠️ Аукцион: ${result.error}`)
-    return ctx.replyWithPhoto(Input.fromBuffer(result.png, 'auction.png'))
+    try {
+      const result = await mc.auction()
+      if (result.error) return ctx.reply(`⚠️ Аукцион: ${result.error}`)
+      try {
+        return await ctx.replyWithPhoto(Input.fromBuffer(result.png, 'auction.png'))
+      } catch (e) {
+        console.error('[tg] auction photo:', e.message)
+        return await ctx.replyWithDocument(Input.fromBuffer(result.png, 'auction.png'))
+      }
+    } catch (e) {
+      console.error('[tg] auction:', e.message)
+      return ctx.reply('⚠️ Аукцион: не удалось отправить снимок. Подробности в логе бота.')
+    }
   })
   tg.command('captcha', ctx => {
     if (!isOwner(ctx.from.id)) return
