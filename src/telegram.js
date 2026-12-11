@@ -167,9 +167,72 @@ function createTelegram (cfg, mc) {
     return next()
   })
 
+  const liveMenus = new Map()
+  const sendLiveMenu = (chat, value) => Buffer.isBuffer(value)
+    ? tg.telegram.sendPhoto(chat, Input.fromBuffer(value, 'scoreboard.png'))
+    : tg.telegram.sendMessage(chat, value)
+  async function updateLiveMenu (menu, replace = false) {
+    const { chat, type } = menu
+    const value = type === 'status' ? mc.statusText() : mc.scoreboardImage() || 'Скорборд сейчас недоступен.'
+    const isPhoto = Buffer.isBuffer(value)
+    if (!replace && (value === menu.value || (isPhoto && Buffer.isBuffer(menu.value) && value.equals(menu.value)))) return
+    if (replace || !menu.id || isPhoto !== Buffer.isBuffer(menu.value)) {
+      const previous = menu.id
+      const message = await sendLiveMenu(chat, value)
+      menu.id = message.message_id
+      menu.value = value
+      if (previous) await tg.telegram.deleteMessage(chat, previous).catch(e => {
+        if (!/message to delete not found/i.test(e.message)) console.error('[tg] delete menu:', e.message)
+      })
+      return
+    }
+    try {
+      if (isPhoto) {
+        await tg.telegram.editMessageMedia(chat, menu.id, undefined, {
+          type: 'photo', media: Input.fromBuffer(value, 'scoreboard.png')
+        })
+      } else {
+        await tg.telegram.editMessageText(chat, menu.id, undefined, value)
+      }
+      menu.value = value
+    } catch (e) {
+      if (/message to edit not found/i.test(e.message)) {
+        menu.id = null
+        menu.value = null
+      } else if (/message is not modified/i.test(e.message)) {
+        menu.value = value
+      } else {
+        throw e
+      }
+    }
+  }
+  function queueLiveMenu (menu, replace) {
+    const job = Promise.resolve(menu.job).catch(() => {}).then(() => updateLiveMenu(menu, replace))
+    menu.job = job
+    return job.catch(e => console.error('[tg] live menu:', e.message)).finally(() => {
+      if (menu.job === job) menu.job = null
+    })
+  }
+  function openLiveMenu (ctx, type) {
+    const chat = ctx.chat.id
+    const key = `${chat}:${type}`
+    let menu = liveMenus.get(key)
+    if (!menu) {
+      menu = { chat, type }
+      liveMenus.set(key, menu)
+    }
+    return queueLiveMenu(menu, true)
+  }
+  const liveMenuTimer = setInterval(() => {
+    for (const menu of liveMenus.values()) {
+      if (menu.id && !menu.job) queueLiveMenu(menu, false)
+    }
+  }, 5000)
+  liveMenuTimer.unref()
+
   tg.start(ctx => ctx.reply(HELP))
   tg.command('help', ctx => ctx.reply(HELP))
-  tg.command('status', ctx => isOwner(ctx.from.id) ? ctx.reply(mc.statusText()) : undefined)
+  tg.command('status', ctx => isOwner(ctx.from.id) ? openLiveMenu(ctx, 'status') : undefined)
   tg.command('farm', ctx => isOwner(ctx.from.id) ? ctx.reply(mc.toggleFarm()) : undefined)
   tg.command('connect', ctx => isOwner(ctx.from.id) ? ctx.reply(mc.start() ? 'Подключаюсь…' : 'Я уже на сервере.') : undefined)
   tg.command('quit', ctx => isOwner(ctx.from.id) ? ctx.reply(mc.stop() ? 'Выхожу с сервера…' : 'Я и так не на сервере.') : undefined)
@@ -265,17 +328,13 @@ function createTelegram (cfg, mc) {
       const r = mc.handleText(text); if (r) return reply(r); return
     }
     if (c?.type === 'farm') return reply(mc.toggleFarm())
-    if (c?.type === 'stats') {
-      const png = mc.scoreboardImage()
-      if (!png) return reply('Скорборд сейчас недоступен.')
-      return ctx.replyWithPhoto(Input.fromBuffer(png, 'scoreboard.png'))
-    }
+    if (c?.type === 'stats') return openLiveMenu(ctx, 'stats')
     if (c?.type === 'filters') return showFilters(ctx)
     if (await panel.onReason(text, ref(ctx.chat.id, ctx.message))) return
     if (c) {
       switch (c.type) {
         case 'help': return reply(HELP)
-        case 'status': return reply(mc.statusText())
+        case 'status': return openLiveMenu(ctx, 'status')
         case 'connect': return reply(mc.start() ? 'Подключаюсь…' : 'Я уже на сервере.')
         case 'quit': return reply(mc.stop() ? 'Выхожу с сервера…' : 'Я и так не на сервере.')
         case 'error': return reply(c.error)
@@ -378,7 +437,7 @@ function createTelegram (cfg, mc) {
   mc.on('kicked', reason => send(`❌ Меня выкинуло с сервера.\nПричина: ${reason}`, Markup.inlineKeyboard([Markup.button.callback('🔄 Перезайти', 'reconnect')])))
   mc.on('stopped', () => send('Вышел с сервера.', Markup.inlineKeyboard([Markup.button.callback('🔄 Зайти снова', 'reconnect')])))
   tg.catch(err => console.error('[tg] error:', err))
-  return { tg, send, launch: (...args) => tg.launch(...args), stop: signal => tg.stop(signal), close: () => webLogin.close() }
+  return { tg, send, launch: (...args) => tg.launch(...args), stop: signal => tg.stop(signal), close: () => { clearInterval(liveMenuTimer); liveMenus.clear(); return webLogin.close() } }
 }
 
 module.exports = { createTelegram }
