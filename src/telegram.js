@@ -5,6 +5,7 @@ const { Telegraf, Markup, Input } = require('telegraf')
 const { Panel } = require('./panel')
 const { parseCommand } = require('./commands')
 const fmt = require('./messages')
+const { auctionSalesText } = require('./auctionSales')
 const { POTION_SALE } = require('./trapSale')
 const { reportPhotos } = require('./reports')
 const { createWebLogin } = require('./webLogin')
@@ -469,6 +470,43 @@ function createTelegram (cfg, mc) {
   mc.on('switch_start', num => send(fmt.switchStart(num)))
   mc.on('switched', info => send(fmt.switched(info)))
   mc.on('switch_failed', info => send(fmt.switchFailed(info)))
+  const salesFile = path.join(__dirname, '..', 'auction_sales.json')
+  let auctionSales = {}
+  try {
+    auctionSales = JSON.parse(fs.readFileSync(salesFile, 'utf8')) || {}
+  } catch (e) {
+    if (e.code !== 'ENOENT') console.error('[tg] auction sales state:', e.message)
+  }
+  const saveSales = () => {
+    fs.writeFileSync(salesFile + '.tmp', JSON.stringify(auctionSales))
+    fs.renameSync(salesFile + '.tmp', salesFile)
+  }
+  let salesQueue = Promise.resolve()
+  mc.on('auction_sale', sale => deliver(id => {
+    salesQueue = salesQueue.then(async () => {
+      const entry = auctionSales[id] ||= {
+        trap: { count: 0, cents: '0' },
+        potion: { count: 0, cents: '0' }
+      }
+      const totals = entry[sale.kind]
+      totals.count += sale.count
+      totals.cents = String(BigInt(totals.cents) + sale.cents)
+      saveSales()
+      const message = auctionSalesText(entry)
+      if (entry.messageId) {
+        try {
+          await tg.telegram.editMessageText(id, entry.messageId, undefined, message)
+          return
+        } catch (e) {
+          if (/message is not modified/i.test(e.message)) return
+          if (!/message to edit not found/i.test(e.message)) throw e
+        }
+      }
+      entry.messageId = (await tg.telegram.sendMessage(id, message)).message_id
+      saveSales()
+    }).catch(e => console.error('[tg] auction sales:', e.message))
+    return salesQueue
+  }))
   // McSession уже применяет FORWARD_REGEX и пользовательские фильтры.
   mc.on('chat', text => send(`💬 ${text}`))
   mc.on('login_confirmation', text => send(text))

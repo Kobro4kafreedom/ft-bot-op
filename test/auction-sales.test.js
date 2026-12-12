@@ -1,0 +1,69 @@
+const { test } = require('node:test')
+const assert = require('node:assert/strict')
+const { parseAuctionSale, auctionSalesText } = require('../src/auctionSales')
+
+test('объявления о продаже лома и зелий извлекают количество и сумму', () => {
+  assert.deepEqual(parseAuctionSale('[Аукцион] Player купил ваш предмет Трапка за $949,999!'),
+    { kind: 'trap', count: 1, cents: 94999900n })
+  assert.deepEqual(parseAuctionSale('Ваше скрещённое зелье ×8 было куплено на сумму 1 200 000,50 $'),
+    { kind: 'potion', count: 8, cents: 120000050n })
+  assert.deepEqual(parseAuctionSale('Твой предмет незеритовый лом продан за $1.234.567.'),
+    { kind: 'trap', count: 1, cents: 123456700n })
+  assert.equal(parseAuctionSale('Вы купили Трапку за $949999'), null)
+  assert.equal(parseAuctionSale('Player купил ваш предмет Алмаз за $949999'), null)
+})
+
+test('сводка показывает обе категории в одном сообщении', () => {
+  assert.equal(auctionSalesText({ trap: { count: 38, cents: '3419996200' }, potion: { count: 0, cents: '0' } }),
+    '📊 Продажи\n🧱 Трапки  ·  38 шт.  ·  34 199 962 $\n🧪 Скрещёнки  ·  0 шт.  ·  0 $')
+})
+
+test('покупки обеих категорий редактируют первое сообщение даже после перезапуска', async () => {
+  const { readFileSync } = require('node:fs')
+  const { runInNewContext } = require('node:vm')
+  const source = readFileSync(require.resolve('../src/telegram'), 'utf8')
+  const code = source.slice(source.indexOf('  const salesFile'), source.indexOf('  // McSession уже применяет'))
+  const files = new Map()
+  const sent = []
+  const edited = []
+  const telegram = {
+    async sendMessage (chat, text) {
+      sent.push({ chat, text })
+      return { message_id: 23 }
+    },
+    async editMessageText (chat, messageId, _, text) {
+      edited.push({ chat, messageId, text })
+    }
+  }
+  function launch () {
+    let handler
+    runInNewContext(code, {
+      __dirname: '/bot/src',
+      path: require('node:path'),
+      fs: {
+        readFileSync (file) {
+          if (!files.has(file)) throw Object.assign(new Error('missing'), { code: 'ENOENT' })
+          return files.get(file)
+        },
+        writeFileSync (file, value) { files.set(file, value) },
+        renameSync (from, to) { files.set(to, files.get(from)); files.delete(from) }
+      },
+      mc: { on: (_, fn) => { handler = fn } },
+      tg: { telegram },
+      deliver: fn => fn(42),
+      auctionSalesText,
+      console
+    })
+    return handler
+  }
+  const first = launch()
+  await Promise.all([
+    first({ kind: 'trap', count: 1, cents: 10000n }),
+    first({ kind: 'potion', count: 8, cents: 20000n })
+  ])
+  await launch()({ kind: 'trap', count: 1, cents: 30000n })
+  assert.equal(sent.length, 1)
+  assert.equal(edited.length, 2)
+  assert.equal(edited.at(-1).messageId, 23)
+  assert.match(edited.at(-1).text, /Трапки  ·  2 шт\.  ·  400 \$\n🧪 Скрещёнки  ·  8 шт\.  ·  200 \$/)
+})

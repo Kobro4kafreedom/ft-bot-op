@@ -22,6 +22,7 @@ const { saleMenuMatches, fillTrapSale, auctionScrapSnapshot, verifyTrapSale, TRA
 const { attachProtocolFixes } = require('./mcProtocol')
 const { log } = require('./log')
 const fmt = require('./messages')
+const { parseAuctionSale } = require('./auctionSales')
 
 // «Успешная авторизация» / «Вы уже авторизованы» — значит бот уже в хабе
 const AUTH_OK = /успешн\S*\s+авториз|уже авторизован/i
@@ -960,6 +961,13 @@ class McSession extends EventEmitter {
         this.farmAwaitingReply = false
         // Сервер показывает целые секунды. Даём остаточной задержке истечь.
         this._scheduleFarm((Math.max(1, Number(cooldown[1])) * 1000) + 250)
+      }
+    }
+    if (position === 'system') {
+      const sale = parseAuctionSale(text)
+      if (sale) {
+        this.emit('auction_sale', sale)
+        return
       }
     }
     const lower = text.toLowerCase()

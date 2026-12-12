@@ -10,3 +10,5 @@ telegram_users.json
 telegram_users.json.tmp
 farm_state.json
 farm_state.json.tmp
+auction_sales.json
+auction_sales.json.tmp
