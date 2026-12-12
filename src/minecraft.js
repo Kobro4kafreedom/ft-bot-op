@@ -18,7 +18,7 @@ const { toPlain, findHover, segments, colorKind } = require('./text')
 const { modCommand } = require('./commands')
 const { Sidebar, renderScoreboard } = require('./scoreboard')
 const { reportMenu, windowPhoto } = require('./reports')
-const { saleMenuMatches, fillTrapSale, auctionScrapSnapshot, verifyTrapSale } = require('./trapSale')
+const { saleMenuMatches, fillTrapSale, auctionScrapSnapshot, verifyTrapSale, TRAP_SALE } = require('./trapSale')
 const { attachProtocolFixes } = require('./mcProtocol')
 const { log } = require('./log')
 const fmt = require('./messages')
@@ -281,7 +281,7 @@ class McSession extends EventEmitter {
     }, 'аукциона')
   }
 
-  async sellTraps (price, maxLots) {
+  async sellTraps (price, maxLots, profile = TRAP_SALE) {
     if (!/^[1-9]\d*$/.test(price) || !Number.isSafeInteger(Number(price))) {
       return { error: 'Укажи целую положительную цену за штуку.' }
     }
@@ -293,7 +293,7 @@ class McSession extends EventEmitter {
     if (typeof username !== 'string' || !/^[a-z0-9_]{3,16}$/i.test(username)) return { error: 'Не удалось определить Minecraft-ник бота.' }
 
     const readAuction = () => this._captureMenu(`/ah ${username}`, window => {
-      const snapshot = auctionScrapSnapshot(window, username)
+      const snapshot = auctionScrapSnapshot(window, username, profile)
       return snapshot ? () => snapshot : null
     }, 'личного аукциона')
 
@@ -318,7 +318,7 @@ class McSession extends EventEmitter {
       bot.on('actionBar', onActionBar)
       const pending = await this._captureMenu(`/ah sellgui ${price}`, window => {
         if (!saleMenuMatches(window, price)) return null
-        return isActive => fillTrapSale(bot, window, isActive, maxLots)
+        return isActive => fillTrapSale(bot, window, isActive, maxLots, profile)
       }, 'продажи')
       if (pending.error) return withServerMessages(pending)
 
@@ -327,7 +327,7 @@ class McSession extends EventEmitter {
       const after = await readAuction()
       const result = after.error
         ? { error: `⚠️ Не удалось проверить выставление: ${after.error}. Проверь аукцион перед повтором.` }
-        : verifyTrapSale(before, after, pending.count)
+        : verifyTrapSale(before, after, pending.count, profile)
       if (result.error) {
         result.error += `\nКнопка подтверждения: ${pending.confirmation}.`
       }

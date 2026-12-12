@@ -13,19 +13,31 @@ function duration (ms) {
 
 const cut = (s, n = 300) => (String(s).length > n ? String(s).slice(0, n) + '…' : String(s))
 
+const formatAmount = value => String(value).replace(/\B(?=(\d{3})+(?!\d))/g, ' ')
+
 function trapSale ({ count, remaining }, price) {
-  const format = value => String(value).replace(/\B(?=(\d{3})+(?!\d))/g, ' ')
   return [
     '✅ Трапки выставлены на аукцион',
     `Количество: ${count} шт.`,
-    `Цена за штуку: ${format(price)} $`,
-    `Общая стоимость: ${format(BigInt(price) * BigInt(count))} $`,
+    `Цена за штуку: ${formatAmount(price)} $`,
+    `Общая стоимость: ${formatAmount(BigInt(price) * BigInt(count))} $`,
+    `Осталось в инвентаре: ${remaining} шт.`
+  ].join('\n')
+}
+
+function potionSale ({ count, remaining }, price) {
+  return [
+    '✅ Скрещённые зелья выставлены на аукцион',
+    `Количество: ${count} лот. × 8 шт. (${count * 8} зелий)`,
+    `Цена за лот: ${formatAmount(price)} $`,
+    `Общая стоимость: ${formatAmount(BigInt(price) * BigInt(count))} $`,
     `Осталось в инвентаре: ${remaining} шт.`
   ].join('\n')
 }
 
 module.exports = {
   trapSale,
+  potionSale,
   LINE,
 
   connecting: '🔄 Подключаюсь…',

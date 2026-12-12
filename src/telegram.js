@@ -5,6 +5,7 @@ const { Telegraf, Markup, Input } = require('telegraf')
 const { Panel } = require('./panel')
 const { parseCommand } = require('./commands')
 const fmt = require('./messages')
+const { POTION_SALE } = require('./trapSale')
 const { reportPhotos } = require('./reports')
 const { createWebLogin } = require('./webLogin')
 
@@ -13,6 +14,7 @@ const HELP = [
   '/captcha — найти капчу', '/login — повторить авторизацию', '/farm — включить/выключить фарм',
   '/report menu ник — скриншоты репортов', '/ah — снимок аукциона Kobro4ka_freedom', 'stst — изображение скорборда', 'фильтры — фильтры игрового чата',
   'трапки / trap — выставить «Трапки» по одной штуке',
+  'скрещ / скрещенки / зелья — выставить зелья лотами по 8 шт.',
   'wanted ник / hist ник / dupeip ник — проверки игрока',
   'Бан/варн запрашивают причину; разбан/анварн выполняются сразу.',
   'Просто отправь ник игрока — откроется карточка с действиями.',
@@ -275,6 +277,11 @@ function createTelegram (cfg, mc) {
     if (isOwner(id)) {
       const chat = ctx.chat.id
       const trapCommand = /^(?:\/?трапки|trap)(?:\s+(1))?$/i.exec(text)
+      const potionCommand = /^\/?(?:скрещ|скрещ[её]нки|зелья)$/i.test(text)
+      if (potionCommand) {
+        trapPricePrompts.set(chat, { deadline: Date.now() + 120_000, potion: true })
+        return reply('Введи цену за лот из 8 зелий Скорости III + Силы III.')
+      }
       if (trapCommand) {
         const single = Boolean(trapCommand[1])
         trapPricePrompts.set(chat, { deadline: Date.now() + 120_000, single })
@@ -286,13 +293,13 @@ function createTelegram (cfg, mc) {
       if (prompt && Date.now() > prompt.deadline) trapPricePrompts.delete(chat)
       else if (prompt && !c && !text.startsWith('/')) {
         if (!/^[1-9]\d*$/.test(text) || !Number.isSafeInteger(Number(text))) {
-          return reply('Укажи целую положительную цену за одну «Трапку».')
+          return reply(prompt.potion ? 'Укажи целую положительную цену за лот из 8 зелий.' : 'Укажи целую положительную цену за одну «Трапку».')
         }
         trapPricePrompts.delete(chat)
-        if (mc.waitingForCaptcha) return reply('Сначала пройди капчу. Затем снова напиши «трапки».')
-        const result = await mc.sellTraps(text, prompt.single ? 1 : undefined)
+        if (mc.waitingForCaptcha) return reply('Сначала пройди капчу, затем повтори команду продажи.')
+        const result = await mc.sellTraps(text, prompt.single ? 1 : undefined, prompt.potion ? POTION_SALE : undefined)
         if (result.error) return reply(result.error)
-        return reply(fmt.trapSale(result, text))
+        return reply(prompt.potion ? fmt.potionSale(result, text) : fmt.trapSale(result, text))
       }
     }
     if (isOwner(id) && c?.type === 'filters') {

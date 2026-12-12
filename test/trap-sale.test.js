@@ -2,7 +2,7 @@ const { test } = require('node:test')
 const assert = require('node:assert/strict')
 const { EventEmitter } = require('node:events')
 const { trapSale } = require('../src/messages')
-const { fillTrapSale, saleMenuMatches, auctionScrapSnapshot, verifyTrapSale } = require('../src/trapSale')
+const { fillTrapSale, saleMenuMatches, auctionScrapSnapshot, verifyTrapSale, POTION_SALE } = require('../src/trapSale')
 
 function sale (free, count) {
   const trap = count => ({ name: 'netherite_scrap', customName: '{"text":"Трапка"}', count })
@@ -220,4 +220,54 @@ test('режим одного лота заполняет только один 
   assert.equal(window.slots[1], null)
   assert.equal(window.slots[54].count, 58)
   assert.deepEqual(clicks.at(-1), [50, 0])
+})
+
+
+const potion = (count, speed = 2, strength = 2) => ({
+  name: 'potion',
+  type: 100,
+  count,
+  stackSize: 1,
+  components: [],
+  componentMap: new Map([['potion_contents', { data: { customEffects: [
+    { id: 0, details: { amplifier: speed } },
+    { id: 4, details: { amplifier: strength } }
+  ] } }]])
+})
+
+test('скрещённые зелья требуют Скорость III и Силу III', () => {
+  assert.equal(POTION_SALE.matches(potion(64)), true)
+  assert.equal(POTION_SALE.matches(potion(64, 1)), false)
+  assert.equal(POTION_SALE.matches(potion(64, 2, 3)), false)
+  assert.equal(POTION_SALE.matches({ name: 'splash_potion', customLore: ['Скорость III (02:00)', 'Сила III (02:00)'] }), true)
+  assert.equal(POTION_SALE.matches({ name: 'paper', customLore: ['Скорость III', 'Сила III'] }), false)
+})
+
+test('скрещённые зелья выставляются полными лотами по 8, остаток остаётся в инвентаре', async () => {
+  const { window, bot, clicks } = sale(3, 59)
+  window.slots[54] = potion(19)
+  window.slots[56] = potion(64, 1)
+  window.acceptClick = ({ slot }) => {
+    const item = window.slots[slot]
+    if (item && item.count >= item.stackSize) return []
+    if (item) item.count++
+    else window.slots[slot] = { name: 'potion', type: 100, count: 1, stackSize: 1, components: [] }
+    window.selectedItem.count--
+    return [slot]
+  }
+  const click = bot.clickWindow.bind(bot)
+  bot.clickWindow = async (slot, button) => {
+    if (button === 1) return window.acceptClick({ slot, mouseButton: button })
+    if (slot < 45) assert.equal(window.selectedItem?.count, 8)
+    return click(slot, button)
+  }
+  assert.equal((await fillTrapSale(bot, window, () => true, undefined, POTION_SALE)).count, 2)
+  assert.equal(window.slots[0].count, 8)
+  assert.equal(window.slots[1].count, 8)
+  assert.equal(window.slots[2], null)
+  assert.equal(window.slots[54].count, 3)
+  assert.equal(window.slots[56].count, 64)
+  assert.deepEqual(clicks.at(-1), [50, 0])
+  assert.deepEqual(verifyTrapSale({ lots: 0, inventory: 19 }, { lots: 2, inventory: 3 }, 2, POTION_SALE),
+    { count: 2, remaining: 3 })
 })

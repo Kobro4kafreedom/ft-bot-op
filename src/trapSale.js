@@ -22,6 +22,31 @@ function loreOf (item) {
 }
 
 const isNetheriteScrap = item => nameOf(item) === 'netherite_scrap'
+function isCrossedPotion (item) {
+  if (!/^(?:splash_|lingering_)?potion$/.test(nameOf(item))) return false
+  const effects = item.componentMap?.get('potion_contents')?.data?.customEffects
+  if (Array.isArray(effects) && effects.length > 0) {
+    // Minecraft 1.21.4: Speed = 0, Strength = 4, level III = amplifier 2.
+    return [0, 4].every(id => effects.some(effect => effect.id === id && effect.details?.amplifier === 2))
+  }
+  const lore = loreOf(item)
+  return /(?:скорость|speed)\s*(?:III|Ⅲ|3)(?![a-zа-яё\d])/iu.test(lore) &&
+    /(?:сила|strength)\s*(?:III|Ⅲ|3)(?![a-zа-яё\d])/iu.test(lore)
+}
+
+const TRAP_SALE = {
+  matches: isNetheriteScrap,
+  lotSize: 1,
+  inventoryLabel: 'Незеритовый лом',
+  noLots: '📦 В инвентаре нет трапок.'
+}
+const POTION_SALE = {
+  matches: isCrossedPotion,
+  lotSize: 8,
+  inventoryLabel: 'Скрещённые зелья',
+  noLots: '📦 В инвентаре нет полного стака из 8 скрещённых зелий со Скоростью III и Силой III.'
+}
+
 const isBlocked = item => ['gray_dye', 'light_gray_dye'].includes(nameOf(item))
 const isGreenControl = item => /^(?:lime|green)_(?:dye|wool|concrete|terracotta|stained_glass(?:_pane)?)$/.test(nameOf(item))
 const cancelLabel = item => /отмен|назад|выход|cancel|back/i.test(labelOf(item))
@@ -59,31 +84,31 @@ function saleMenuMatches (window, price) {
     window.inventoryStart === INVENTORY_START && Array.isArray(window.slots) && window.slots.length >= INVENTORY_END
 }
 
-function auctionScrapSnapshot (window, username) {
+function auctionScrapSnapshot (window, username, { matches, lotSize } = TRAP_SALE) {
   const title = toPlain(window.title)
   const owner = /(?:аукцион|auction)\s*:\s*([a-z0-9_]{3,16})(?![a-z0-9_])/i.exec(title)?.[1]
   if (owner?.toLowerCase() !== username.toLowerCase() || window.inventoryStart !== INVENTORY_START ||
       !Array.isArray(window.slots) || window.slots.length < INVENTORY_END) return null
 
   return {
-    lots: window.slots.slice(0, SALE_SLOTS).filter(item => isNetheriteScrap(item) && item.count === 1).length,
+    lots: window.slots.slice(0, SALE_SLOTS).filter(item => matches(item) && item.count === lotSize).length,
     inventory: window.slots.slice(INVENTORY_START, INVENTORY_END)
-      .reduce((total, item) => total + (isNetheriteScrap(item) ? item.count : 0), 0)
+      .reduce((total, item) => total + (matches(item) ? item.count : 0), 0)
   }
 }
 
-function verifyTrapSale (before, after, count) {
+function verifyTrapSale (before, after, count, { lotSize, inventoryLabel } = TRAP_SALE) {
   const newLots = after.lots - before.lots
   const removed = before.inventory - after.inventory
-  if (newLots === count && removed === count) return { count, remaining: after.inventory }
+  if (newLots === count && removed === count * lotSize) return { count, remaining: after.inventory }
   return {
-    error: `⚠️ Выставление не подтверждено. Новых одиночных лотов: ${Math.max(0, newLots)} из ${count}. Незеритовый лом в инвентаре: ${before.inventory} → ${after.inventory} шт.`
+    error: `⚠️ Выставление не подтверждено. Новых лотов: ${Math.max(0, newLots)} из ${count}. ${inventoryLabel} в инвентаре: ${before.inventory} → ${after.inventory} шт.`
   }
 }
 
 const INVALID_SLOTS = '⚠️ Продажа отменена. Не удалось подтвердить корректность заполнения слотов.'
 
-async function fillTrapSale (bot, window, isActive, maxLots = SALE_SLOTS) {
+async function fillTrapSale (bot, window, isActive, maxLots = SALE_SLOTS, { matches, lotSize, noLots } = TRAP_SALE) {
   const saleSlots = window.slots.slice(0, SALE_SLOTS)
   if (saleSlots.every(isBlocked)) return { error: '⛔ Все слоты аукциона заняты.' }
   if (window.selectedItem) return { error: `${INVALID_SLOTS} На курсоре уже есть предмет.` }
@@ -124,6 +149,7 @@ async function fillTrapSale (bot, window, isActive, maxLots = SALE_SLOTS) {
           placed.components = carried.components.slice()
           placed.removedComponents = carried.removedComponents?.slice() ?? []
           placed.componentMap = new Map(carried.componentMap)
+          placed.stackSize = Math.max(placed.stackSize || 1, carried.stackSize || 1)
         }
         return changed
       }
@@ -141,46 +167,55 @@ async function fillTrapSale (bot, window, isActive, maxLots = SALE_SLOTS) {
     }
   }
 
-  const isScrapCount = (item, count) => isNetheriteScrap(item) && item.count === count
+  const hasCount = (item, count) => matches(item) && item.count === count
   const inventory = () => window.slots.slice(INVENTORY_START, INVENTORY_END)
   const slotDescription = item => item ? `${nameOf(item)} × ${item.count}` : 'пусто'
 
-  async function pickOneScrap () {
+  async function pickLot () {
     const items = inventory()
-    const single = items.findIndex(item => isScrapCount(item, 1))
-    const sourceIndex = single >= 0 ? single : items.findIndex(item => isNetheriteScrap(item) && item.count > 1)
+    const exactLot = items.findIndex(item => hasCount(item, lotSize))
+    const sourceIndex = exactLot >= 0 ? exactLot : items.findIndex(item => matches(item) && item.count > lotSize)
     if (sourceIndex < 0) return false
     const source = INVENTORY_START + sourceIndex
     const count = items[sourceIndex].count
     const empty = items.findIndex(item => item == null)
-    if (count > 1 && empty < 0) throw new Error('Освободи одну ячейку инвентаря для разделения стака.')
+    if (count > lotSize && empty < 0) throw new Error('Освободи одну ячейку инвентаря для разделения стака.')
     if (window.selectedItem) throw new Error('Перед переносом на курсоре оказался предмет.')
 
     await click(source, 0)
     await waitForSlots(
-      () => isScrapCount(window.selectedItem, count) && window.slots[source] == null,
-      'Не удалось взять незеритовый лом из инвентаря.'
+      () => hasCount(window.selectedItem, count) && window.slots[source] == null,
+      'Не удалось взять предметы из инвентаря.'
     )
-    if (count === 1) return true
+    if (count === lotSize) return true
+    // У кастомных зелий FunTime стак больше стандартного размера Minecraft.
+    window.selectedItem.stackSize = Math.max(window.selectedItem.stackSize || 1, count)
 
     const staging = INVENTORY_START + empty
     if (window.slots[staging] != null) throw new Error('Ячейка для разделения стака занята.')
-    await click(staging, 1)
-    await waitForSlots(
-      () => isScrapCount(window.slots[staging], 1) && isScrapCount(window.selectedItem, count - 1),
-      'Не удалось отделить одну единицу лома в инвентаре.'
-    )
+    for (let amount = 1; amount <= lotSize; amount++) {
+      if (!hasCount(window.selectedItem, count - amount + 1) ||
+          (amount === 1 ? window.slots[staging] != null : !hasCount(window.slots[staging], amount - 1))) {
+        throw new Error('Состояние стака изменилось во время разделения.')
+      }
+      if (amount > 1) window.slots[staging].stackSize = Math.max(window.slots[staging].stackSize || 1, lotSize)
+      await click(staging, 1)
+      await waitForSlots(
+        () => hasCount(window.slots[staging], amount) && hasCount(window.selectedItem, count - amount),
+        `Не удалось собрать лот из ${lotSize} шт. в инвентаре.`
+      )
+    }
     if (window.slots[source] != null) throw new Error('Ячейка для возврата стака занята.')
     await click(source, 0)
     await waitForSlots(
-      () => window.selectedItem == null && isScrapCount(window.slots[source], count - 1),
+      () => window.selectedItem == null && hasCount(window.slots[source], count - lotSize),
       'Остаток стака не вернулся в инвентарь.'
     )
-    if (!isScrapCount(window.slots[staging], 1)) throw new Error('Отделённый лом изменился в инвентаре.')
+    if (!hasCount(window.slots[staging], lotSize)) throw new Error('Отделённый лот изменился в инвентаре.')
     await click(staging, 0)
     await waitForSlots(
-      () => isScrapCount(window.selectedItem, 1) && window.slots[staging] == null,
-      'Не удалось взять отделённую единицу лома.'
+      () => hasCount(window.selectedItem, lotSize) && window.slots[staging] == null,
+      'Не удалось взять отделённый лот.'
     )
     return true
   }
@@ -190,27 +225,27 @@ async function fillTrapSale (bot, window, isActive, maxLots = SALE_SLOTS) {
     for (let slot = 0; slot < SALE_SLOTS; slot++) {
       if (saleSlots[slot] != null) continue
       checkActive()
-      if (!await pickOneScrap()) break
-      if (window.slots[slot] != null || !isScrapCount(window.selectedItem, 1)) {
+      if (!await pickLot()) break
+      if (window.slots[slot] != null || !hasCount(window.selectedItem, lotSize)) {
         throw new Error(`Перед переносом слот ${slot + 1} или предмет на курсоре изменился.`)
       }
-      // Обычный левый клик в меню получает только одну единицу с курсора.
+      // Обычный левый клик в меню получает только один готовый лот с курсора.
       await click(slot, 0)
       await new Promise(resolve => setTimeout(resolve, 125))
       await waitForSlots(
-        () => isScrapCount(window.slots[slot], 1) && window.selectedItem == null,
+        () => hasCount(window.slots[slot], lotSize) && window.selectedItem == null,
         () => `Слот ${slot + 1} после переноса: ${slotDescription(window.slots[slot])}. На курсоре: ${slotDescription(window.selectedItem)}.`
       )
       filled.add(slot)
       if (filled.size === maxLots) break
     }
-    if (!filled.size) return { error: '📦 В инвентаре нет трапок.' }
+    if (!filled.size) return { error: noLots }
 
     await new Promise(resolve => setTimeout(resolve, 300))
     checkActive()
     const mismatch = saleSlots.findIndex((original, slot) => {
       const item = window.slots[slot]
-      if (filled.has(slot)) return !isScrapCount(item, 1)
+      if (filled.has(slot)) return !hasCount(item, lotSize)
       return original == null ? item != null : !isBlocked(item)
     })
     if (mismatch >= 0) {
@@ -242,7 +277,7 @@ async function fillTrapSale (bot, window, isActive, maxLots = SALE_SLOTS) {
   const button = `${confirmSlot + 1} (${nameOf(control)}${labelOf(control) ? `, ${labelOf(control)}` : ''})`
   let confirmation = `слот ${button}, отправку клика не удалось подтвердить`
   try {
-    log(`[mc] sellgui: нажимаю галочку в слоте ${button}, индекс протокола ${confirmSlot}, одиночных лотов ${filled.size}`)
+    log(`[mc] sellgui: нажимаю галочку в слоте ${button}, индекс протокола ${confirmSlot}, лотов ${filled.size}, по ${lotSize} шт.`)
     await click(confirmSlot, 0)
     const closed = await serverClosed
     confirmation = `слот ${button}, клик отправлен, сервер ${closed ? 'закрыл меню' : 'не закрыл меню в течение 2,5 с'}`
@@ -256,4 +291,4 @@ async function fillTrapSale (bot, window, isActive, maxLots = SALE_SLOTS) {
   return { count: filled.size, confirmation }
 }
 
-module.exports = { saleMenuMatches, fillTrapSale, auctionScrapSnapshot, verifyTrapSale }
+module.exports = { saleMenuMatches, fillTrapSale, auctionScrapSnapshot, verifyTrapSale, TRAP_SALE, POTION_SALE }
