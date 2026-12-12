@@ -5,7 +5,7 @@ const { Telegraf, Markup, Input } = require('telegraf')
 const { Panel } = require('./panel')
 const { parseCommand } = require('./commands')
 const fmt = require('./messages')
-const { auctionSalesText } = require('./auctionSales')
+const { auctionSalesText, parseAuctionSale } = require('./auctionSales')
 const { POTION_SALE } = require('./trapSale')
 const { reportPhotos } = require('./reports')
 const { createWebLogin } = require('./webLogin')
@@ -482,16 +482,18 @@ function createTelegram (cfg, mc) {
     fs.renameSync(salesFile + '.tmp', salesFile)
   }
   let salesQueue = Promise.resolve()
-  mc.on('auction_sale', sale => deliver(id => {
+  const recordSales = sales => deliver(id => {
     salesQueue = salesQueue.then(async () => {
       const entry = auctionSales[id] ||= {
         trap: { count: 0, cents: '0' },
         potion: { count: 0, cents: '0' }
       }
-      const totals = entry[sale.kind]
-      if (sale.kind === 'potion') totals.purchases = (totals.purchases ?? Math.floor(totals.count / 8)) + 1
-      totals.count += sale.count
-      totals.cents = String(BigInt(totals.cents) + sale.cents)
+      for (const sale of sales) {
+        const totals = entry[sale.kind]
+        if (sale.kind === 'potion') totals.purchases = (totals.purchases ?? Math.floor(totals.count / 8)) + 1
+        totals.count += sale.count
+        totals.cents = String(BigInt(totals.cents) + sale.cents)
+      }
       saveSales()
       const message = auctionSalesText(entry)
       if (entry.messageId) {
@@ -507,9 +509,21 @@ function createTelegram (cfg, mc) {
       saveSales()
     }).catch(e => console.error('[tg] auction sales:', e.message))
     return salesQueue
-  }))
+  })
+  mc.on('auction_sale', sale => recordSales([sale]))
   // McSession уже применяет FORWARD_REGEX и пользовательские фильтры.
-  mc.on('chat', text => send(`💬 ${text}`))
+  mc.on('chat', async text => {
+    const chatLines = []
+    const sales = []
+    for (const line of text.split('\n')) {
+      const sale = parseAuctionSale(line, 'chat')
+      if (sale) sales.push(sale)
+      else chatLines.push(line)
+    }
+    const chat = chatLines.join('\n').trim()
+    if (chat) await send(`💬 ${chat}`)
+    if (sales.length) await recordSales(sales)
+  })
   mc.on('login_confirmation', text => send(text))
   const { relayCaptcha } = require('./captchaMessage')
   relayCaptcha(mc, {

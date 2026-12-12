@@ -22,10 +22,11 @@ test('покупки обеих категорий редактируют пер
   const { readFileSync } = require('node:fs')
   const { runInNewContext } = require('node:vm')
   const source = readFileSync(require.resolve('../src/telegram'), 'utf8')
-  const code = source.slice(source.indexOf('  const salesFile'), source.indexOf('  // McSession уже применяет'))
+  const code = source.slice(source.indexOf('  const salesFile'), source.indexOf("  mc.on('login_confirmation'"))
   const files = new Map()
   const sent = []
   const edited = []
+  const forwarded = []
   const telegram = {
     async sendMessage (chat, text) {
       sent.push({ chat, text })
@@ -36,7 +37,7 @@ test('покупки обеих категорий редактируют пер
     }
   }
   function launch () {
-    let handler
+    const handlers = {}
     runInNewContext(code, {
       __dirname: '/bot/src',
       path: require('node:path'),
@@ -48,24 +49,27 @@ test('покупки обеих категорий редактируют пер
         writeFileSync (file, value) { files.set(file, value) },
         renameSync (from, to) { files.set(to, files.get(from)); files.delete(from) }
       },
-      mc: { on: (_, fn) => { handler = fn } },
+      mc: { on: (event, fn) => { handlers[event] = fn } },
       tg: { telegram },
       deliver: fn => fn(42),
+      send: text => forwarded.push(text),
+      parseAuctionSale,
       auctionSalesText,
       console
     })
-    return handler
+    return handlers
   }
   const first = launch()
   await Promise.all([
-    first({ kind: 'trap', count: 1, cents: 10000n }),
-    first({ kind: 'potion', count: 8, cents: 20000n })
+    first.auction_sale({ kind: 'trap', count: 1, cents: 10000n }),
+    first.chat('[✻] У Вас купили Зелье Скорости x8 за $200 на /ah\nОбычная строка чата')
   ])
-  await launch()({ kind: 'trap', count: 1, cents: 30000n })
+  await launch().chat('[\uE041] У Вас купили Трапка за $300 на /ah\n[☃] У Вас купили Трапка за $300 на /ah')
+  assert.deepEqual(forwarded, ['💬 Обычная строка чата'])
   assert.equal(sent.length, 1)
   assert.equal(edited.length, 2)
   assert.equal(edited.at(-1).messageId, 23)
-  assert.match(edited.at(-1).text, /Трапки  ·  2 шт\.  ·  400 \$\n🧪 Скрещёнки  ·  1 пок\.  ·  200 \$/)
+  assert.match(edited.at(-1).text, /Трапки  ·  3 шт\.  ·  700 \$\n🧪 Скрещёнки  ·  1 пок\.  ·  200 \$/)
 })
 
 

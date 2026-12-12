@@ -2,7 +2,8 @@ const AMOUNT = String.raw`(?:\d{1,3}(?:[ ,.\u00a0\u202f]\d{3})+|\d+)(?:[.,]\d{1,
 const PAYMENT = new RegExp(String.raw`(?:(?<![а-яё])за(?![а-яё])|на сумму|вы получили|вам начислено)\s*[:+]?\s*(?:[$＄]\s*(${AMOUNT})(?!\d|[.,]\d)|(${AMOUNT})\s*(?:[$＄]|монет))`, 'iu')
 
 function parseAuctionSale (text, position = 'system') {
-  const receipt = /^(?:\[[^\]\n]*[☃⛄][^\]\n]*\]\s*)?у вас купили\s+(.+?)\s+за\s+[$＄].*?\s+на\s+\/ah(?:[.!]?\s*)$/iu.exec(text)
+  text = text.replace(/§.|[\p{Cf}\uE000-\uF8FF]/gu, '').trim()
+  const receipt = /^(?:\[[^\]\p{L}\p{N}\n]*\]\s*)?у вас купили\s+(.+?)\s+за\s+[$＄].*?\s+на\s+\/ah(?:[.!]?\s*)$/iu.exec(text)
   if (!receipt && (position !== 'system' ||
       !/(?:купил[аи]?|приобр[её]л[аи]?)\s+(?:ваш|тво[йияё])|(?:ваш|тво[йияё])[^!\n]*(?:куплен|продан)|вы\s+продали|предмет[^!\n]+(?:куплен|продан)\s+на аукционе/iu.test(text))) return null
   const item = receipt?.[1] ?? text
