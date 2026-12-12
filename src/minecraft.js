@@ -963,12 +963,10 @@ class McSession extends EventEmitter {
         this._scheduleFarm((Math.max(1, Number(cooldown[1])) * 1000) + 250)
       }
     }
-    if (position === 'system') {
-      const sale = parseAuctionSale(text)
-      if (sale) {
-        this.emit('auction_sale', sale)
-        return
-      }
+    const sale = parseAuctionSale(text, position)
+    if (sale) {
+      this.emit('auction_sale', sale)
+      return
     }
     const lower = text.toLowerCase()
     if (this.chatFilters.some(word => lower.includes(word.toLowerCase())) ||

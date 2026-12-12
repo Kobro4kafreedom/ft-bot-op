@@ -15,7 +15,7 @@ test('объявления о продаже лома и зелий извлек
 
 test('сводка показывает обе категории в одном сообщении', () => {
   assert.equal(auctionSalesText({ trap: { count: 38, cents: '3419996200' }, potion: { count: 0, cents: '0' } }),
-    '📊 Продажи\n🧱 Трапки  ·  38 шт.  ·  34 199 962 $\n🧪 Скрещёнки  ·  0 шт.  ·  0 $')
+    '📊 Продажи\n🧱 Трапки  ·  38 шт.  ·  34 199 962 $\n🧪 Скрещёнки  ·  0 пок.  ·  0 $')
 })
 
 test('покупки обеих категорий редактируют первое сообщение даже после перезапуска', async () => {
@@ -65,5 +65,15 @@ test('покупки обеих категорий редактируют пер
   assert.equal(sent.length, 1)
   assert.equal(edited.length, 2)
   assert.equal(edited.at(-1).messageId, 23)
-  assert.match(edited.at(-1).text, /Трапки  ·  2 шт\.  ·  400 \$\n🧪 Скрещёнки  ·  8 шт\.  ·  200 \$/)
+  assert.match(edited.at(-1).text, /Трапки  ·  2 шт\.  ·  400 \$\n🧪 Скрещёнки  ·  1 пок\.  ·  200 \$/)
+})
+
+
+test('точные уведомления FunTime учитывают Трапку и Зелье Скорости x8', () => {
+  assert.deepEqual(parseAuctionSale('[☃️] У Вас купили Трапка за $699,999 на /ah', 'chat'),
+    { kind: 'trap', count: 1, cents: 69999900n })
+  assert.deepEqual(parseAuctionSale('[☃️] У Вас купили Зелье Скорости x8 за $1,799,999 на /ah', 'chat'),
+    { kind: 'potion', count: 8, cents: 179999900n })
+  assert.equal(parseAuctionSale('Player: У Вас купили Зелье Скорости x8 за $1,799,999 на /ah', 'chat'), null)
+  assert.equal(parseAuctionSale('[☃️] У Вас купили Зелье Скорости x2 за $50 на /ah', 'chat'), null)
 })

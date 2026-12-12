@@ -489,6 +489,7 @@ function createTelegram (cfg, mc) {
         potion: { count: 0, cents: '0' }
       }
       const totals = entry[sale.kind]
+      if (sale.kind === 'potion') totals.purchases = (totals.purchases ?? Math.floor(totals.count / 8)) + 1
       totals.count += sale.count
       totals.cents = String(BigInt(totals.cents) + sale.cents)
       saveSales()
