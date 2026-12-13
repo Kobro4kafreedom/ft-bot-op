@@ -304,10 +304,10 @@ function createTelegram (cfg, mc) {
     prompt.messageId = sent.message_id
   }
 
-  async function sellAtPrice (ctx, prompt, price) {
+  async function sellAtPrice (ctx, prompt, price, respond = (text, extra) => ctx.reply(text, extra)) {
     const potion = prompt.kind === 'potion'
     if (!validPrice(price)) {
-      return ctx.reply(potion ? 'Укажи целую положительную цену за лот из 8 зелий.' : 'Укажи целую положительную цену за одну «Трапку».')
+      return respond(potion ? 'Укажи целую положительную цену за лот из 8 зелий.' : 'Укажи целую положительную цену за одну «Трапку».')
     }
     const chat = ctx.chat.id
     salePricePrompts.delete(chat)
@@ -315,18 +315,16 @@ function createTelegram (cfg, mc) {
     if (prompt.messageId) {
       tg.telegram.editMessageReplyMarkup(chat, prompt.messageId, undefined, { inline_keyboard: [] }).catch(() => {})
     }
-    if (mc.waitingForCaptcha) return ctx.reply('Сначала пройди капчу, затем повтори команду продажи.')
+    if (mc.waitingForCaptcha) return respond('Сначала пройди капчу, затем повтори команду продажи.')
     const result = await mc.sellTraps(price, prompt.single ? 1 : undefined, potion ? POTION_SALE : undefined)
     if (result.error) {
-      if (!result.retryable) return ctx.reply(result.error)
+      if (!result.retryable) return respond(result.error)
       const token = randomUUID()
       const retry = { token, kind: prompt.kind, single: prompt.single, price }
       saleRetries.set(chat, retry)
-      const message = await ctx.reply(result.error, Markup.inlineKeyboard([
+      return respond(result.error, Markup.inlineKeyboard([
         Markup.button.callback('🔁 Повторить', `sell_retry|${token}`)
       ]))
-      retry.messageId = message.message_id
-      return
     }
 
     const id = String(ctx.from.id)
@@ -338,7 +336,7 @@ function createTelegram (cfg, mc) {
     } catch (e) {
       console.error('[tg] save auction prices:', e.message)
     }
-    return ctx.reply(potion ? fmt.potionSale(result, price) : fmt.trapSale(result, price))
+    return respond(potion ? fmt.potionSale(result, price) : fmt.trapSale(result, price))
   }
 
   tg.action(/^sell_price\|(\d+)\|([0-2])$/, async ctx => {
@@ -356,8 +354,9 @@ function createTelegram (cfg, mc) {
     if (!isOwner(ctx.from.id)) return ctx.answerCbQuery()
     const retry = saleRetries.get(ctx.chat.id)
     if (!retry || retry.token !== ctx.match[1]) return ctx.answerCbQuery('Повтор уже использован или устарел.')
-    ctx.answerCbQuery().catch(() => {})
-    return sellAtPrice(ctx, { ...retry, messageId: ctx.callbackQuery.message.message_id }, retry.price)
+    ctx.answerCbQuery('Повторяю выставление…').catch(() => {})
+    return sellAtPrice(ctx, { kind: retry.kind, single: retry.single }, retry.price, (text, extra) =>
+      ctx.editMessageText(text, extra || { reply_markup: { inline_keyboard: [] } }))
   })
 
   // Generic text/commands and the messenger-independent player panel.

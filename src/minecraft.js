@@ -18,7 +18,7 @@ const { toPlain, findHover, segments, colorKind } = require('./text')
 const { modCommand } = require('./commands')
 const { Sidebar, renderScoreboard } = require('./scoreboard')
 const { reportMenu, windowPhoto } = require('./reports')
-const { saleMenuMatches, fillTrapSale, auctionScrapSnapshot, verifyTrapSale, TRAP_SALE } = require('./trapSale')
+const { saleMenuMatches, fillTrapSale, auctionScrapSnapshot, confirmedListingCount, verifyTrapSale, TRAP_SALE } = require('./trapSale')
 const { attachProtocolFixes } = require('./mcProtocol')
 const { log } = require('./log')
 const fmt = require('./messages')
@@ -299,10 +299,12 @@ class McSession extends EventEmitter {
     }, 'личного аукциона')
 
     this.trapSaleRunning = true
+    let confirmed = 0
     const serverMessages = new Set()
     const onMessage = (message, position) => {
       if (position !== 'system' && position !== 'game_info') return
       const text = String(message).replace(/§./g, '').trim()
+      confirmed = confirmedListingCount(text, price) || confirmed
       if (!/аукцион|лот|выстав|продаж|лимит|предмет|нельзя|не удалось|подождите|цен[аыуе]|дорог|превыш|запрещ|невозмож|ошиб/i.test(text)) return
       if (serverMessages.size < 4) serverMessages.add(text.slice(0, 250))
     }
@@ -328,7 +330,7 @@ class McSession extends EventEmitter {
       const after = await readAuction()
       const result = after.error
         ? { error: `⚠️ Не удалось проверить выставление: ${after.error}. Проверь аукцион перед повтором.` }
-        : verifyTrapSale(before, after, pending.count, profile)
+        : verifyTrapSale(before, after, pending.count, profile, confirmed)
       if (result.error) {
         result.error += `\nКнопка подтверждения: ${pending.confirmation}.`
       }

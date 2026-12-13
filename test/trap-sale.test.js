@@ -2,7 +2,7 @@ const { test } = require('node:test')
 const assert = require('node:assert/strict')
 const { EventEmitter } = require('node:events')
 const { trapSale } = require('../src/messages')
-const { fillTrapSale, saleMenuMatches, auctionScrapSnapshot, verifyTrapSale, POTION_SALE } = require('../src/trapSale')
+const { fillTrapSale, saleMenuMatches, auctionScrapSnapshot, confirmedListingCount, verifyTrapSale, POTION_SALE } = require('../src/trapSale')
 
 function sale (free, count) {
   const trap = count => ({ name: 'netherite_scrap', customName: '{"text":"Трапка"}', count })
@@ -282,4 +282,18 @@ test('скрещённые зелья выставляются полными л
   assert.deepEqual(clicks.at(-1), [50, 0])
   assert.deepEqual(verifyTrapSale({ lots: 0, inventory: 19 }, { lots: 2, inventory: 3 }, 2, POTION_SALE),
     { count: 2, remaining: 3 })
+})
+
+
+test('подтверждение FunTime засчитывает 13 выставленных лотов, даже если на странице видно только 8', () => {
+  const receipt = '[☃] На продажу успешно выставлено 13 предметов по $799,999!'
+  const confirmed = confirmedListingCount(receipt, '799999')
+  assert.equal(confirmed, 13)
+  assert.equal(confirmedListingCount(receipt, '799998'), 0)
+  assert.equal(confirmedListingCount('[☃] Вы пытаетесь выставить товары Трапка', '799999'), 0)
+  assert.deepEqual(verifyTrapSale({ lots: 0, inventory: 65 }, { lots: 8, inventory: 52 }, 13, undefined, confirmed),
+    { count: 13, remaining: 52 })
+  assert.equal(verifyTrapSale({ lots: 0, inventory: 65 }, { lots: 0, inventory: 65 }, 13, undefined, confirmed).retryable, false)
+  assert.deepEqual(verifyTrapSale({ lots: 0, inventory: 64 }, { lots: 1, inventory: 48 }, 4, POTION_SALE, 16),
+    { count: 2, remaining: 48, attempted: 4 })
 })

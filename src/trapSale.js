@@ -97,16 +97,26 @@ function auctionScrapSnapshot (window, username, { matches, lotSize } = TRAP_SAL
   }
 }
 
-function verifyTrapSale (before, after, count, { lotSize, inventoryLabel } = TRAP_SALE) {
+function confirmedListingCount (text, price) {
+  const match = /на продажу успешно выставлено\s+(\d+)\s+(?:предмет[а-яё]*|лот[а-яё]*)\s+по\s*[$＄]\s*(\d{1,3}(?:[ ,.\u00a0\u202f]\d{3})+|\d+)(?!\d|[.,]\d)/iu.exec(text)
+  if (match?.[2].replace(/\D/g, '') !== price) return 0
+  return Number(match[1])
+}
+
+function verifyTrapSale (before, after, count, { lotSize, inventoryLabel } = TRAP_SALE, confirmed = 0) {
   const newLots = after.lots - before.lots
   const removed = before.inventory - after.inventory
-  if (newLots > 0 && newLots <= count && removed === newLots * lotSize) {
-    const result = { count: newLots, remaining: after.inventory }
-    if (newLots < count) result.attempted = count
+  const inventoryLots = removed / lotSize
+  // Уже купленные или ещё не появившиеся в списке лоты могут отсутствовать на странице.
+  const soldByServer = confirmed === inventoryLots || confirmed === removed
+  if (Number.isInteger(inventoryLots) && inventoryLots > 0 && inventoryLots <= count &&
+      (newLots === inventoryLots || soldByServer)) {
+    const result = { count: inventoryLots, remaining: after.inventory }
+    if (inventoryLots < count) result.attempted = count
     return result
   }
   return {
-    retryable: newLots === 0 && removed === 0,
+    retryable: !confirmed && newLots === 0 && removed === 0,
     error: `⚠️ Выставление не подтверждено. Новых лотов: ${Math.max(0, newLots)} из ${count}. ${inventoryLabel} в инвентаре: ${before.inventory} → ${after.inventory} шт.`
   }
 }
@@ -296,4 +306,4 @@ async function fillTrapSale (bot, window, isActive, maxLots = SALE_SLOTS, { matc
   return { count: filled.size, confirmation }
 }
 
-module.exports = { saleMenuMatches, fillTrapSale, auctionScrapSnapshot, verifyTrapSale, TRAP_SALE, POTION_SALE }
+module.exports = { saleMenuMatches, fillTrapSale, auctionScrapSnapshot, confirmedListingCount, verifyTrapSale, TRAP_SALE, POTION_SALE }
