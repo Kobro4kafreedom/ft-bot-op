@@ -5,7 +5,7 @@ const { Telegraf, Markup, Input } = require('telegraf')
 const { Panel } = require('./panel')
 const { parseCommand } = require('./commands')
 const fmt = require('./messages')
-const { auctionSalesText, parseAuctionSale } = require('./auctionSales')
+const { auctionSalesText, parseAuctionSale, creditAuctionBatch, auctionBatchesText } = require('./auctionSales')
 const { POTION_SALE } = require('./trapSale')
 const { reportPhotos } = require('./reports')
 const { createWebLogin } = require('./webLogin')
@@ -14,6 +14,7 @@ const HELP = [
   'Команды бота:', '/status — состояние и координаты', '/connect — подключиться', '/quit — отключиться',
   '/captcha — найти капчу', '/login — повторить авторизацию', '/farm — включить/выключить фарм',
   '/report menu ник — скриншоты репортов', '/ah — снимок аукциона Kobro4ka_freedom', 'stst — изображение скорборда', 'фильтры — фильтры игрового чата',
+  '/партии — история выставлений и выручка',
   'трапки / trap — выставить «Трапки» по одной штуке',
   'скрещ / скрещенки / зелья — выставить зелья лотами по 8 шт.',
   'wanted ник / hist ник / dupeip ник — проверки игрока',
@@ -346,6 +347,11 @@ function createTelegram (cfg, mc) {
     const reply = value => ctx.reply(value)
     if (isOwner(id)) {
       const chat = ctx.chat.id
+      const batchCommand = /^\/?партии(?:\s+([1-9]\d*))?$/i.exec(text)
+      if (batchCommand) {
+        await salesQueue
+        return reply(auctionBatchesText(auctionSales[id]?.batches || [], Number(batchCommand[1] || 1)))
+      }
       const trapCommand = /^(?:\/?трапки|trap)(?:\s+(1))?$/i.exec(text)
       const potionCommand = /^\/?(?:скрещ|скрещ[её]нки|зелья)$/i.test(text)
       if (potionCommand || trapCommand) return askSalePrice(ctx, potionCommand, Boolean(trapCommand?.[1]))
@@ -532,20 +538,24 @@ function createTelegram (cfg, mc) {
     fs.renameSync(salesFile + '.tmp', salesFile)
   }
   let salesQueue = Promise.resolve()
-  const recordSales = (sales, newSummary = false) => deliver(id => {
+  const recordSales = (sales, listing) => deliver(id => {
     salesQueue = salesQueue.then(async () => {
-      if (newSummary || !auctionSales[id]) {
+      if (listing || !auctionSales[id]) {
         auctionSales[id] = {
+          batches: auctionSales[id]?.batches || [],
           trap: { count: 0, cents: '0' },
           potion: { count: 0, purchases: 0, cents: '0' }
         }
       }
       const entry = auctionSales[id]
+      const batches = entry.batches ||= []
+      if (listing) batches.push({ ...listing, sold: 0 })
       for (const sale of sales) {
         const totals = entry[sale.kind]
         if (sale.kind === 'potion') totals.purchases = (totals.purchases ?? Math.floor(totals.count / 8)) + 1
         totals.count += sale.count
         totals.cents = String(BigInt(totals.cents) + sale.cents)
+        creditAuctionBatch(batches, sale)
       }
       saveSales()
       const message = auctionSalesText(entry)
@@ -564,7 +574,7 @@ function createTelegram (cfg, mc) {
     return salesQueue
   })
   mc.on('auction_sale', sale => recordSales([sale]))
-  mc.on('auction_listed', () => recordSales([], true))
+  mc.on('auction_listed', listing => recordSales([], listing))
   // McSession уже применяет FORWARD_REGEX и пользовательские фильтры.
   mc.on('chat', async text => {
     const chatLines = []

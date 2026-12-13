@@ -332,7 +332,9 @@ class McSession extends EventEmitter {
       if (result.error) {
         result.error += `\nКнопка подтверждения: ${pending.confirmation}.`
       }
-      if (!result.error) this.emit('auction_listed')
+      if (!result.error) {
+        this.emit('auction_listed', { kind: profile === TRAP_SALE ? 'trap' : 'potion', count: result.count, price, at: Date.now() })
+      }
       return withServerMessages(result)
     } finally {
       bot.removeListener('messagestr', onMessage)

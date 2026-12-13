@@ -1,6 +1,6 @@
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
-const { parseAuctionSale, auctionSalesText } = require('../src/auctionSales')
+const { parseAuctionSale, auctionSalesText, creditAuctionBatch, auctionBatchesText } = require('../src/auctionSales')
 
 test('объявления о продаже лома и зелий извлекают количество и сумму', () => {
   assert.deepEqual(parseAuctionSale('[Аукцион] Player купил ваш предмет Трапка за $949,999!'),
@@ -55,6 +55,7 @@ test('покупки обеих категорий редактируют пер
       send: text => forwarded.push(text),
       parseAuctionSale,
       auctionSalesText,
+      creditAuctionBatch,
       console
     })
     return handlers
@@ -71,12 +72,16 @@ test('покупки обеих категорий редактируют пер
   assert.equal(edited.at(-1).messageId, 23)
   assert.match(edited.at(-1).text, /Трапки  ·  3 шт\.  ·  700 \$\n🧪 Скрещёнки  ·  1 пок\.  ·  200 \$/)
   const restarted = launch()
-  await restarted.auction_listed()
+  await restarted.auction_listed({ kind: 'potion', count: 2, price: '100', at: 0 })
   await restarted.auction_sale({ kind: 'potion', count: 8, cents: 10000n })
   assert.equal(sent.length, 2)
   assert.match(sent[1].text, /Трапки  ·  0 шт\.  ·  0 \$\n🧪 Скрещёнки  ·  0 пок\.  ·  0 \$/)
   assert.equal(edited.at(-1).messageId, 24)
   assert.match(edited.at(-1).text, /Скрещёнки  ·  1 пок\.  ·  100 \$/)
+  const batches = JSON.parse([...files.values()][0])['42'].batches
+  assert.deepEqual(batches, [{ kind: 'potion', count: 2, price: '100', at: 0, sold: 1 }])
+  await launch().auction_listed({ kind: 'trap', count: 3, price: '200', at: 1 })
+  assert.equal(JSON.parse([...files.values()][0])['42'].batches.length, 2)
 })
 
 
@@ -87,4 +92,22 @@ test('точные уведомления FunTime учитывают Трапк�
     { kind: 'potion', count: 8, cents: 179999900n })
   assert.equal(parseAuctionSale('Player: У Вас купили Зелье Скорости x8 за $1,799,999 на /ah', 'chat'), null)
   assert.equal(parseAuctionSale('[☃️] У Вас купили Зелье Скорости x2 за $50 на /ah', 'chat'), null)
+})
+
+
+test('партии сопоставляются по товару и цене, одинаковая цена списывается с ранней партии', () => {
+  const batches = [
+    { kind: 'trap', count: 2, sold: 0, price: '500', at: 0 },
+    { kind: 'trap', count: 4, sold: 0, price: '500', at: 1 },
+    { kind: 'trap', count: 5, sold: 0, price: '999', at: 2 },
+    { kind: 'potion', count: 3, sold: 0, price: '500', at: 3 }
+  ]
+  creditAuctionBatch(batches, { kind: 'trap', count: 3, cents: 150000n })
+  creditAuctionBatch(batches, { kind: 'potion', count: 8, cents: 50000n })
+  creditAuctionBatch(batches, { kind: 'trap', count: 1, cents: 70000n })
+  assert.deepEqual(batches.map(batch => batch.sold), [2, 1, 0, 1])
+  const message = auctionBatchesText(batches)
+  assert.ok(message.includes('Скрещёнки (×8)'))
+  assert.ok(message.includes('Цена за лот: 500 $ · Выручка: 500 $'))
+  assert.ok(message.includes('Выставлено: 3 · Продано: 1 · Осталось: 2'))
 })

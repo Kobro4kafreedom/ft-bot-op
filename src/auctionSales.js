@@ -25,16 +25,56 @@ function parseAuctionSale (text, position = 'system') {
   return { kind: potion ? 'potion' : 'trap', count, cents }
 }
 
+const format = value => String(value).replace(/\B(?=(\d{3})+(?!\d))/g, ' ')
+function formatMoney (total) {
+  const cents = BigInt(total)
+  const fraction = String(cents % 100n).padStart(2, '0')
+  return format(cents / 100n) + (fraction === '00' ? '' : ',' + fraction) + ' $'
+}
+
 function auctionSalesText ({ trap, potion }) {
-  const format = value => String(value).replace(/\B(?=(\d{3})+(?!\d))/g, ' ')
-  const line = (label, count, cents, unit) => {
-    const total = BigInt(cents)
-    const fraction = String(total % 100n).padStart(2, '0')
-    const amount = format(total / 100n) + (fraction === '00' ? '' : ',' + fraction)
-    return `${label}  ·  ${format(count)} ${unit}  ·  ${amount} $`
-  }
+  const line = (label, count, cents, unit) => `${label}  ·  ${format(count)} ${unit}  ·  ${formatMoney(cents)}`
   return ['📊 Продажи', line('🧱 Трапки', trap.count, trap.cents, 'шт.'),
     line('🧪 Скрещёнки', potion.purchases ?? Math.floor(potion.count / 8), potion.cents, 'пок.')].join('\n')
 }
 
-module.exports = { parseAuctionSale, auctionSalesText }
+function creditAuctionBatch (batches, sale) {
+  let lots = sale.kind === 'potion' ? 1 : sale.count
+  const quantity = BigInt(lots)
+  if (sale.cents % quantity !== 0n) return
+  const unitCents = sale.cents / quantity
+
+  for (const batch of batches) {
+    if (batch.kind !== sale.kind || BigInt(batch.price) * 100n !== unitCents) continue
+    const sold = Math.min(lots, batch.count - batch.sold)
+    batch.sold += sold
+    lots -= sold
+    if (!lots) break
+  }
+}
+
+function auctionBatchesText (batches, requestedPage = 1) {
+  if (!batches.length) return '📦 Партий пока нет. Здесь появятся подтверждённые выставления трапок и скрещёнок.'
+  const perPage = 8
+  const pages = Math.ceil(batches.length / perPage)
+  const page = Math.min(requestedPage, pages)
+  const end = batches.length - (page - 1) * perPage
+  const start = Math.max(0, end - perPage)
+  const date = new Intl.DateTimeFormat('ru-RU', {
+    timeZone: 'UTC', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit'
+  })
+  const rows = []
+  for (let index = end - 1; index >= start; index--) {
+    const { kind, price, count, sold, at } = batches[index]
+    const potion = kind === 'potion'
+    rows.push([
+      `#${index + 1} · ${potion ? '🧪 Скрещёнки (×8)' : '🧱 Трапки'} · ${date.format(at)} UTC`,
+      `Цена за лот: ${format(price)} $ · Выручка: ${formatMoney(BigInt(price) * BigInt(sold) * 100n)}`,
+      `Выставлено: ${count} · Продано: ${sold} · Осталось: ${count - sold}`
+    ].join('\n'))
+  }
+  const footer = page < pages ? `\n\nДальше: /партии ${page + 1}` : ''
+  return `📦 Партии · ${page}/${pages}\n\n${rows.join('\n\n')}${footer}`
+}
+
+module.exports = { parseAuctionSale, auctionSalesText, creditAuctionBatch, auctionBatchesText }
