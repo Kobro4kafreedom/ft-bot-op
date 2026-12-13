@@ -30,7 +30,7 @@ test('покупки обеих категорий редактируют пер
   const telegram = {
     async sendMessage (chat, text) {
       sent.push({ chat, text })
-      return { message_id: 23 }
+      return { message_id: 22 + sent.length }
     },
     async editMessageText (chat, messageId, _, text) {
       edited.push({ chat, messageId, text })
@@ -70,6 +70,13 @@ test('покупки обеих категорий редактируют пер
   assert.equal(edited.length, 2)
   assert.equal(edited.at(-1).messageId, 23)
   assert.match(edited.at(-1).text, /Трапки  ·  3 шт\.  ·  700 \$\n🧪 Скрещёнки  ·  1 пок\.  ·  200 \$/)
+  const restarted = launch()
+  await restarted.auction_listed()
+  await restarted.auction_sale({ kind: 'potion', count: 8, cents: 10000n })
+  assert.equal(sent.length, 2)
+  assert.match(sent[1].text, /Трапки  ·  0 шт\.  ·  0 \$\n🧪 Скрещёнки  ·  0 пок\.  ·  0 \$/)
+  assert.equal(edited.at(-1).messageId, 24)
+  assert.match(edited.at(-1).text, /Скрещёнки  ·  1 пок\.  ·  100 \$/)
 })
 
 

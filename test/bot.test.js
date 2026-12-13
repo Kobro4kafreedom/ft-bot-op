@@ -126,6 +126,16 @@ test('после холодного запуска системная автор
   }
 })
 
+test('при входе в подтверждённый хаб бот использует анархию 312 по умолчанию', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { mc, sent } = session()
+  delete mc.cfg.afterHubCommand
+  mc._onChat('║ Добро пожаловать на FunTime', 'system')
+  t.mock.timers.tick(150)
+  assert.deepEqual(sent, ['/an312'])
+  mc._clearTimers()
+})
+
 test('при возврате в хаб статус сбрасывается, а два системных сообщения запускают один переход', async () => {
   const { mc, sent } = session()
   try {

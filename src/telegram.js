@@ -482,12 +482,15 @@ function createTelegram (cfg, mc) {
     fs.renameSync(salesFile + '.tmp', salesFile)
   }
   let salesQueue = Promise.resolve()
-  const recordSales = sales => deliver(id => {
+  const recordSales = (sales, newSummary = false) => deliver(id => {
     salesQueue = salesQueue.then(async () => {
-      const entry = auctionSales[id] ||= {
-        trap: { count: 0, cents: '0' },
-        potion: { count: 0, cents: '0' }
+      if (newSummary || !auctionSales[id]) {
+        auctionSales[id] = {
+          trap: { count: 0, cents: '0' },
+          potion: { count: 0, purchases: 0, cents: '0' }
+        }
       }
+      const entry = auctionSales[id]
       for (const sale of sales) {
         const totals = entry[sale.kind]
         if (sale.kind === 'potion') totals.purchases = (totals.purchases ?? Math.floor(totals.count / 8)) + 1
@@ -511,6 +514,7 @@ function createTelegram (cfg, mc) {
     return salesQueue
   })
   mc.on('auction_sale', sale => recordSales([sale]))
+  mc.on('auction_listed', () => recordSales([], true))
   // McSession уже применяет FORWARD_REGEX и пользовательские фильтры.
   mc.on('chat', async text => {
     const chatLines = []
@@ -521,8 +525,9 @@ function createTelegram (cfg, mc) {
       else chatLines.push(line)
     }
     const chat = chatLines.join('\n').trim()
+    const updates = sales.length ? recordSales(sales) : undefined
     if (chat) await send(`💬 ${chat}`)
-    if (sales.length) await recordSales(sales)
+    await updates
   })
   mc.on('login_confirmation', text => send(text))
   const { relayCaptcha } = require('./captchaMessage')

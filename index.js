@@ -15,13 +15,15 @@ function need (name) {
 const env = (name, def) => (process.env[name] || '').trim() || def
 
 
+const afterHubCommand = env('AFTER_HUB_COMMAND', '/an312')
+
 const cfg = {
   host: env('MC_HOST', 'funtime.su'),
   port: Number(env('MC_PORT', '25565')),
   version: env('MC_VERSION', '1.21.4'),
   username: need('MC_USERNAME'),
   password: need('MC_PASSWORD'),
-  afterHubCommand: env('AFTER_HUB_COMMAND', '/an101'),
+  afterHubCommand: /^\/?an\s*101$/i.test(afterHubCommand) ? '/an312' : afterHubCommand,
   afterAnarchyCommand: env('AFTER_ANARCHY_COMMAND', ''),
   farmStateFile: path.join(__dirname, 'farm_state.json'),
   histLimit: Number(env('HIST_LIMIT', '2')),

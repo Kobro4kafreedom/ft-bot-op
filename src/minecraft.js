@@ -1,4 +1,4 @@
-// Сессия на сервере: вход → (капча → /login, если спросят) → хаб → /an101 → анархия → /key → работа.
+// Сессия на сервере: вход → (капча → /login, если спросят) → хаб → /an312 → анархия → /key → работа.
 // События для мессенджера (только важное):
 //   'status'  (text)              — сообщение владельцу (ошибки)
 //   'ready'   ({username, anarchy, sec})   — бот зашёл и готов к работе
@@ -44,7 +44,7 @@ const SWITCH_RE = /^\/?(?:an\s*)?(\d{1,4})$/i
 const anarchyNum = cmd => { const m = SWITCH_RE.exec(String(cmd || '').trim()); return m ? m[1] : null }
 
 // Задержки входа (мс)
-const HUB_DELAY = 150 // после «Успешная авторизация» → /an101
+const HUB_DELAY = 150 // после «Успешная авторизация» → команда перехода
 const LOGIN_DELAY = 100 // после просьбы ввести пароль → /login
 const CAPTCHA_TICK = 250 // как часто искать картинку капчи
 const CAPTCHA_SETTLE = 400 // дать докачаться картинке перед отправкой
@@ -332,6 +332,7 @@ class McSession extends EventEmitter {
       if (result.error) {
         result.error += `\nКнопка подтверждения: ${pending.confirmation}.`
       }
+      if (!result.error) this.emit('auction_listed')
       return withServerMessages(result)
     } finally {
       bot.removeListener('messagestr', onMessage)
@@ -754,7 +755,6 @@ class McSession extends EventEmitter {
     if (confirmed) {
       if (!fromSidebar && this.location !== 'hub') this.sidebar?.reset()
       this.location = 'hub'
-      this.returnTo101 = true
     }
     if (this.state === 'anarchy_wait' && this.navigation?.kind === 'auto') return
     if (this.state === 'hub' && this.autoAnarchyAttempts >= MAX_AUTO_ANARCHY_ATTEMPTS) return
@@ -803,7 +803,7 @@ class McSession extends EventEmitter {
   _goAnarchy () {
     if (!this.bot || this.state !== 'hub_wait') return
     if (this.bot._client.state !== 'play') return this._scheduleHub()
-    const cmd = this.returnTo101 ? '/an101' : this.cfg.afterHubCommand
+    const cmd = this.cfg.afterHubCommand || '/an312'
     if (this.autoAnarchyAttempts >= MAX_AUTO_ANARCHY_ATTEMPTS) {
       this.state = this.location === 'hub' ? 'hub' : 'locating'
       const location = this.location === 'hub' ? 'Бот в хабе. ' : ''
@@ -922,7 +922,6 @@ class McSession extends EventEmitter {
     this._cancelHubTimer()
     this.navigation = null
     this.captchaPrompt = false
-    this.returnTo101 = false
     this.state = 'working'
     this._later(STABLE_ANARCHY_TIME, () => {
       if (this.anarchyEntry !== entry || this.state !== 'working' || this.bot?._client.state !== 'play') return
@@ -990,7 +989,7 @@ class McSession extends EventEmitter {
     }
 
     if (position === 'system' && AUTH_OK.test(text) && ['connecting', ...BEFORE_HUB, 'hub_wait'].includes(this.state)) {
-      this._enterHub() // повторный вызов безопасен: /an101 уйдёт один раз
+      this._enterHub() // повторный вызов безопасен: команда перехода уйдёт один раз
     } else if (!this.loginSent && position === 'system' && LOGIN_PROMPT.test(text) &&
                ['connecting', 'captcha_search', 'login', 'locating'].includes(this.state)) {
       this.state = 'login'
@@ -1038,7 +1037,6 @@ class McSession extends EventEmitter {
       const why = this.kickReason || toPlain(reason) || 'соединение закрыто'
       log('[mc] отключён:', why, `(через ${((Date.now() - this.startedAt) / 1000).toFixed(1)} сек после подключения, состояние было ${this.lastState || '?'})`)
       this.emit('kicked', why)
-      this.returnTo101 = true
       const delay = Math.min(60_000, 3000 * 2 ** Math.min(this.reconnectAttempts++, 5))
       this.reconnectTimer = setTimeout(() => {
         this.reconnectTimer = null
