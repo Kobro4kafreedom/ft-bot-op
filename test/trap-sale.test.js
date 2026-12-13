@@ -162,6 +162,18 @@ test('закрытие меню без новых лотов и уменьшен
   assert.deepEqual(verifyTrapSale(snapshot, { lots: 45, inventory: 14 }, 45), { count: 45, remaining: 14 })
 })
 
+test('частичная продажа подтверждается только когда новые лоты совпадают с уменьшением остатка', () => {
+  const snapshot = { lots: 0, inventory: 65 }
+  assert.equal(verifyTrapSale(snapshot, snapshot, 13).retryable, true)
+  assert.equal(verifyTrapSale(snapshot, { lots: 0, inventory: 62 }, 13).retryable, false)
+  const partial = verifyTrapSale(snapshot, { lots: 3, inventory: 62 }, 13)
+  assert.deepEqual(partial, { count: 3, remaining: 62, attempted: 13 })
+  assert.match(trapSale(partial, '799999'), /Выставлено 3 из 13 лотов/)
+  assert.match(trapSale(partial, '799999'), /2 399 997/)
+  assert.deepEqual(verifyTrapSale({ lots: 0, inventory: 64 }, { lots: 2, inventory: 48 }, 8, POTION_SALE),
+    { count: 2, remaining: 48, attempted: 8 })
+})
+
 test('снимок личного аукциона считает одиночные лоты отдельно от инвентаря', () => {
   const { window } = sale(45, 59)
   window.title = { text: 'Аукцион: Kobro4ka_freedom' }

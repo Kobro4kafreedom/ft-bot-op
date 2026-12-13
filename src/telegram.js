@@ -1,4 +1,5 @@
 // Основной интерфейс проекта — Telegram.
+const { randomUUID } = require('node:crypto')
 const fs = require('fs')
 const path = require('path')
 const { Telegraf, Markup, Input } = require('telegraf')
@@ -269,6 +270,7 @@ function createTelegram (cfg, mc) {
   })
 
   const salePricePrompts = new Map()
+  const saleRetries = new Map()
   const salePricesFile = path.join(__dirname, '..', 'auction_prices.json')
   let salePrices = {}
   try {
@@ -309,12 +311,23 @@ function createTelegram (cfg, mc) {
     }
     const chat = ctx.chat.id
     salePricePrompts.delete(chat)
+    saleRetries.delete(chat)
     if (prompt.messageId) {
       tg.telegram.editMessageReplyMarkup(chat, prompt.messageId, undefined, { inline_keyboard: [] }).catch(() => {})
     }
     if (mc.waitingForCaptcha) return ctx.reply('Сначала пройди капчу, затем повтори команду продажи.')
     const result = await mc.sellTraps(price, prompt.single ? 1 : undefined, potion ? POTION_SALE : undefined)
-    if (result.error) return ctx.reply(result.error)
+    if (result.error) {
+      if (!result.retryable) return ctx.reply(result.error)
+      const token = randomUUID()
+      const retry = { token, kind: prompt.kind, single: prompt.single, price }
+      saleRetries.set(chat, retry)
+      const message = await ctx.reply(result.error, Markup.inlineKeyboard([
+        Markup.button.callback('🔁 Повторить', `sell_retry|${token}`)
+      ]))
+      retry.messageId = message.message_id
+      return
+    }
 
     const id = String(ctx.from.id)
     const entries = salePrices[id] ||= {}
@@ -337,6 +350,14 @@ function createTelegram (cfg, mc) {
     }
     ctx.answerCbQuery().catch(() => {})
     return sellAtPrice(ctx, prompt, price)
+  })
+
+  tg.action(/^sell_retry\|([a-f0-9-]{36})$/, async ctx => {
+    if (!isOwner(ctx.from.id)) return ctx.answerCbQuery()
+    const retry = saleRetries.get(ctx.chat.id)
+    if (!retry || retry.token !== ctx.match[1]) return ctx.answerCbQuery('Повтор уже использован или устарел.')
+    ctx.answerCbQuery().catch(() => {})
+    return sellAtPrice(ctx, { ...retry, messageId: ctx.callbackQuery.message.message_id }, retry.price)
   })
 
   // Generic text/commands and the messenger-independent player panel.

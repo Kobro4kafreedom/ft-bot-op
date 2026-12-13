@@ -15,23 +15,25 @@ const cut = (s, n = 300) => (String(s).length > n ? String(s).slice(0, n) + '…
 
 const formatAmount = value => String(value).replace(/\B(?=(\d{3})+(?!\d))/g, ' ')
 
-function trapSale ({ count, remaining }, price) {
+function trapSale ({ count, remaining, attempted }, price) {
   return [
     '✅ Трапки выставлены на аукцион',
     `Количество: ${count} шт.`,
     `Цена за штуку: ${formatAmount(price)} $`,
     `Общая стоимость: ${formatAmount(BigInt(price) * BigInt(count))} $`,
-    `Осталось в инвентаре: ${remaining} шт.`
+    `Осталось в инвентаре: ${remaining} шт.`,
+    ...(attempted ? [`Выставлено ${count} из ${attempted} лотов.`] : [])
   ].join('\n')
 }
 
-function potionSale ({ count, remaining }, price) {
+function potionSale ({ count, remaining, attempted }, price) {
   return [
     '✅ Скрещённые зелья выставлены на аукцион',
     `Количество: ${count} лот. × 8 шт. (${count * 8} зелий)`,
     `Цена за лот: ${formatAmount(price)} $`,
     `Общая стоимость: ${formatAmount(BigInt(price) * BigInt(count))} $`,
-    `Осталось в инвентаре: ${remaining} шт.`
+    `Осталось в инвентаре: ${remaining} шт.`,
+    ...(attempted ? [`Выставлено ${count} из ${attempted} лотов.`] : [])
   ].join('\n')
 }
 

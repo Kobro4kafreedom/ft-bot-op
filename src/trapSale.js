@@ -100,8 +100,13 @@ function auctionScrapSnapshot (window, username, { matches, lotSize } = TRAP_SAL
 function verifyTrapSale (before, after, count, { lotSize, inventoryLabel } = TRAP_SALE) {
   const newLots = after.lots - before.lots
   const removed = before.inventory - after.inventory
-  if (newLots === count && removed === count * lotSize) return { count, remaining: after.inventory }
+  if (newLots > 0 && newLots <= count && removed === newLots * lotSize) {
+    const result = { count: newLots, remaining: after.inventory }
+    if (newLots < count) result.attempted = count
+    return result
+  }
   return {
+    retryable: newLots === 0 && removed === 0,
     error: `⚠️ Выставление не подтверждено. Новых лотов: ${Math.max(0, newLots)} из ${count}. ${inventoryLabel} в инвентаре: ${before.inventory} → ${after.inventory} шт.`
   }
 }
