@@ -267,7 +267,76 @@ function createTelegram (cfg, mc) {
     const err = mc.manualLogin(); return ctx.reply(err ? `⚠️ Пароль не введён: ${err}` : '🔑 Ввёл пароль')
   })
 
-  const trapPricePrompts = new Map()
+  const salePricePrompts = new Map()
+  const salePricesFile = path.join(__dirname, '..', 'auction_prices.json')
+  let salePrices = {}
+  try {
+    const saved = JSON.parse(fs.readFileSync(salePricesFile, 'utf8'))
+    if (saved && typeof saved === 'object' && !Array.isArray(saved)) salePrices = saved
+  } catch (e) {
+    if (e.code !== 'ENOENT') console.error('[tg] auction prices:', e.message)
+  }
+
+  const validPrice = price => /^[1-9]\d*$/.test(price) && Number.isSafeInteger(Number(price))
+  const recentPrices = (ownerId, kind) => {
+    const entries = salePrices[ownerId]?.[kind]
+    return Array.isArray(entries) ? entries.filter(price => typeof price === 'string' && validPrice(price)).slice(0, 3) : []
+  }
+
+  async function askSalePrice (ctx, potion, single) {
+    const chat = ctx.chat.id
+    const kind = potion ? 'potion' : 'trap'
+    const prices = recentPrices(String(ctx.from.id), kind)
+    const prompt = { kind, single, prices, token: ctx.message.message_id, deadline: Date.now() + 120_000 }
+    salePricePrompts.set(chat, prompt)
+    const message = potion
+      ? 'Введи цену за лот из 8 зелий Скорости III + Силы III.'
+      : single
+        ? 'Введи цену. Выставлю только одну единицу незеритового лома.'
+        : 'Введи цену за одну «Трапку» целым числом. Например: 899999.'
+    const buttons = prices.map((price, index) => Markup.button.callback(
+      `💰 ${price.replace(/\B(?=(\d{3})+(?!\d))/g, ' ')} $`, `sell_price|${prompt.token}|${index}`
+    ))
+    const sent = await ctx.reply(message, buttons.length ? Markup.inlineKeyboard([buttons]) : undefined)
+    prompt.messageId = sent.message_id
+  }
+
+  async function sellAtPrice (ctx, prompt, price) {
+    const potion = prompt.kind === 'potion'
+    if (!validPrice(price)) {
+      return ctx.reply(potion ? 'Укажи целую положительную цену за лот из 8 зелий.' : 'Укажи целую положительную цену за одну «Трапку».')
+    }
+    const chat = ctx.chat.id
+    salePricePrompts.delete(chat)
+    if (prompt.messageId) {
+      tg.telegram.editMessageReplyMarkup(chat, prompt.messageId, undefined, { inline_keyboard: [] }).catch(() => {})
+    }
+    if (mc.waitingForCaptcha) return ctx.reply('Сначала пройди капчу, затем повтори команду продажи.')
+    const result = await mc.sellTraps(price, prompt.single ? 1 : undefined, potion ? POTION_SALE : undefined)
+    if (result.error) return ctx.reply(result.error)
+
+    const id = String(ctx.from.id)
+    const entries = salePrices[id] ||= {}
+    entries[prompt.kind] = [price, ...recentPrices(id, prompt.kind).filter(value => value !== price)].slice(0, 3)
+    try {
+      fs.writeFileSync(salePricesFile + '.tmp', JSON.stringify(salePrices))
+      fs.renameSync(salePricesFile + '.tmp', salePricesFile)
+    } catch (e) {
+      console.error('[tg] save auction prices:', e.message)
+    }
+    return ctx.reply(potion ? fmt.potionSale(result, price) : fmt.trapSale(result, price))
+  }
+
+  tg.action(/^sell_price\|(\d+)\|([0-2])$/, async ctx => {
+    if (!isOwner(ctx.from.id)) return ctx.answerCbQuery()
+    const prompt = salePricePrompts.get(ctx.chat.id)
+    const price = prompt?.prices[Number(ctx.match[2])]
+    if (!price || String(prompt.token) !== ctx.match[1] || Date.now() > prompt.deadline) {
+      return ctx.answerCbQuery('Запрос цены устарел. Повтори команду продажи.')
+    }
+    ctx.answerCbQuery().catch(() => {})
+    return sellAtPrice(ctx, prompt, price)
+  })
 
   // Generic text/commands and the messenger-independent player panel.
   tg.on('text', async ctx => {
@@ -279,29 +348,10 @@ function createTelegram (cfg, mc) {
       const chat = ctx.chat.id
       const trapCommand = /^(?:\/?трапки|trap)(?:\s+(1))?$/i.exec(text)
       const potionCommand = /^\/?(?:скрещ|скрещ[её]нки|зелья)$/i.test(text)
-      if (potionCommand) {
-        trapPricePrompts.set(chat, { deadline: Date.now() + 120_000, potion: true })
-        return reply('Введи цену за лот из 8 зелий Скорости III + Силы III.')
-      }
-      if (trapCommand) {
-        const single = Boolean(trapCommand[1])
-        trapPricePrompts.set(chat, { deadline: Date.now() + 120_000, single })
-        return reply(single
-          ? 'Введи цену. Выставлю только одну единицу незеритового лома.'
-          : 'Введи цену за одну «Трапку» целым числом. Например: 899999.')
-      }
-      const prompt = trapPricePrompts.get(chat)
-      if (prompt && Date.now() > prompt.deadline) trapPricePrompts.delete(chat)
-      else if (prompt && !c && !text.startsWith('/')) {
-        if (!/^[1-9]\d*$/.test(text) || !Number.isSafeInteger(Number(text))) {
-          return reply(prompt.potion ? 'Укажи целую положительную цену за лот из 8 зелий.' : 'Укажи целую положительную цену за одну «Трапку».')
-        }
-        trapPricePrompts.delete(chat)
-        if (mc.waitingForCaptcha) return reply('Сначала пройди капчу, затем повтори команду продажи.')
-        const result = await mc.sellTraps(text, prompt.single ? 1 : undefined, prompt.potion ? POTION_SALE : undefined)
-        if (result.error) return reply(result.error)
-        return reply(prompt.potion ? fmt.potionSale(result, text) : fmt.trapSale(result, text))
-      }
+      if (potionCommand || trapCommand) return askSalePrice(ctx, potionCommand, Boolean(trapCommand?.[1]))
+      const prompt = salePricePrompts.get(chat)
+      if (prompt && Date.now() > prompt.deadline) salePricePrompts.delete(chat)
+      else if (prompt && !c && !text.startsWith('/')) return sellAtPrice(ctx, prompt, text)
     }
     if (isOwner(id) && c?.type === 'filters') {
       const menu = filterInput?.chat === ctx.chat.id ? filterInput : null

@@ -12,3 +12,5 @@ farm_state.json
 farm_state.json.tmp
 auction_sales.json
 auction_sales.json.tmp
+auction_prices.json
+auction_prices.json.tmp
