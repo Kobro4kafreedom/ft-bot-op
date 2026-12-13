@@ -7,7 +7,7 @@ const { Panel } = require('./panel')
 const { parseCommand } = require('./commands')
 const fmt = require('./messages')
 const { auctionSalesText, parseAuctionSale, creditAuctionBatch, auctionBatchesText } = require('./auctionSales')
-const { POTION_SALE } = require('./trapSale')
+const { TRAP_SALE, POTION_SALE } = require('./trapSale')
 const { reportPhotos } = require('./reports')
 const { createWebLogin } = require('./webLogin')
 
@@ -15,6 +15,7 @@ const HELP = [
   'Команды бота:', '/status — состояние и координаты', '/connect — подключиться', '/quit — отключиться',
   '/captcha — найти капчу', '/login — повторить авторизацию', '/farm — включить/выключить фарм',
   '/report menu ник — скриншоты репортов', '/ah — снимок аукциона Kobro4ka_freedom', 'stst — изображение скорборда', 'фильтры — фильтры игрового чата',
+  '/убрать — снять с аукциона трапки или скрещёнки',
   '/партии — история выставлений и выручка',
   'трапки / trap — выставить «Трапки» по одной штуке',
   'скрещ / скрещенки / зелья — выставить зелья лотами по 8 шт.',
@@ -359,6 +360,23 @@ function createTelegram (cfg, mc) {
       ctx.editMessageText(text, extra || { reply_markup: { inline_keyboard: [] } }))
   })
 
+  const removalPrompts = new Map()
+  tg.action(/^auction_remove\|(\d+)\|(trap|potion)$/, async ctx => {
+    if (!isOwner(ctx.from.id)) return ctx.answerCbQuery()
+    const chat = ctx.chat.id
+    if (removalPrompts.get(chat) !== ctx.match[1]) return ctx.answerCbQuery('Выбор уже использован. Напиши /убрать.')
+    removalPrompts.delete(chat)
+    const potion = ctx.match[2] === 'potion'
+    ctx.answerCbQuery('Открываю личный аукцион…').catch(() => {})
+    const result = await mc.removeListings(potion ? POTION_SALE : TRAP_SALE)
+    const title = potion ? '🧪 Скрещёнки' : '🧱 Трапки'
+    const progress = result.count ? `Снято лотов: ${result.count}. Возвращено в инвентарь: ${result.units} шт.` : ''
+    const status = result.error
+      ? [`⚠️ ${result.error}`, progress].filter(Boolean).join('\n')
+      : progress || 'Подходящих лотов на аукционе нет.'
+    return ctx.editMessageText(`${title}\n${status}`, { reply_markup: { inline_keyboard: [] } })
+  })
+
   // Generic text/commands and the messenger-independent player panel.
   tg.on('text', async ctx => {
     const id = String(ctx.from.id)
@@ -367,6 +385,14 @@ function createTelegram (cfg, mc) {
     const reply = value => ctx.reply(value)
     if (isOwner(id)) {
       const chat = ctx.chat.id
+      if (/^\/?убрать$/i.test(text)) {
+        const token = String(ctx.message.message_id)
+        removalPrompts.set(chat, token)
+        return ctx.reply('Какие товары снять с аукциона?', Markup.inlineKeyboard([
+          Markup.button.callback('🧱 Трапки', `auction_remove|${token}|trap`),
+          Markup.button.callback('🧪 Скрещёнки', `auction_remove|${token}|potion`)
+        ]))
+      }
       const batchCommand = /^\/?партии(?:\s+([1-9]\d*))?$/i.exec(text)
       if (batchCommand) {
         await salesQueue

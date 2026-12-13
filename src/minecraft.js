@@ -18,7 +18,7 @@ const { toPlain, findHover, segments, colorKind } = require('./text')
 const { modCommand } = require('./commands')
 const { Sidebar, renderScoreboard } = require('./scoreboard')
 const { reportMenu, windowPhoto } = require('./reports')
-const { saleMenuMatches, fillTrapSale, auctionScrapSnapshot, confirmedListingCount, verifyTrapSale, TRAP_SALE } = require('./trapSale')
+const { personalAuctionMatches, removeAuctionLots, saleMenuMatches, fillTrapSale, auctionScrapSnapshot, confirmedListingCount, verifyTrapSale, TRAP_SALE } = require('./trapSale')
 const { attachProtocolFixes } = require('./mcProtocol')
 const { log } = require('./log')
 const fmt = require('./messages')
@@ -280,6 +280,30 @@ class McSession extends EventEmitter {
       if (!Number.isInteger(size) || size < 9 || size > 54 || size % 9 !== 0 || window.slots.length < size) return null
       return () => ({ png: windowPhoto(window, size) })
     }, 'аукциона')
+  }
+
+  removeListings (profile) {
+    const bot = this.bot
+    const username = this.cfg.username
+    if (this.trapSaleRunning || this.menuDone) return Promise.resolve({ error: 'Уже обрабатываю игровое меню. Повтори чуть позже.' })
+    if (bot?.currentWindow) return Promise.resolve({ error: 'Сначала закрой открытое игровое меню.' })
+    if (typeof username !== 'string' || !/^[a-z0-9_]{3,16}$/i.test(username)) {
+      return Promise.resolve({ error: 'Не удалось определить Minecraft-ник бота.' })
+    }
+
+    return this._captureMenu(`/ah ${username}`, window => {
+      if (!personalAuctionMatches(window, username)) return null
+      return async isActive => {
+        try {
+          return await removeAuctionLots(bot, window, username, profile, isActive)
+        } finally {
+          const current = bot.currentWindow
+          if (current !== window && isActive() && bot._client.state === 'play' && personalAuctionMatches(current, username)) {
+            try { bot.closeWindow(current) } catch (e) { log('[mc] не закрыл личный аукцион:', e.message) }
+          }
+        }
+      }
+    }, 'личного аукциона')
   }
 
   async sellTraps (price, maxLots, profile = TRAP_SALE) {

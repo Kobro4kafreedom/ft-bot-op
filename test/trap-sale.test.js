@@ -2,7 +2,7 @@ const { test } = require('node:test')
 const assert = require('node:assert/strict')
 const { EventEmitter } = require('node:events')
 const { trapSale } = require('../src/messages')
-const { fillTrapSale, saleMenuMatches, auctionScrapSnapshot, confirmedListingCount, verifyTrapSale, POTION_SALE } = require('../src/trapSale')
+const { removeAuctionLots, TRAP_SALE, fillTrapSale, saleMenuMatches, auctionScrapSnapshot, confirmedListingCount, verifyTrapSale, POTION_SALE } = require('../src/trapSale')
 
 function sale (free, count) {
   const trap = count => ({ name: 'netherite_scrap', customName: '{"text":"Трапка"}', count })
@@ -296,4 +296,58 @@ test('подтверждение FunTime засчитывает 13 выстав�
   assert.equal(verifyTrapSale({ lots: 0, inventory: 65 }, { lots: 0, inventory: 65 }, 13, undefined, confirmed).retryable, false)
   assert.deepEqual(verifyTrapSale({ lots: 0, inventory: 64 }, { lots: 1, inventory: 48 }, 4, POTION_SALE, 16),
     { count: 2, remaining: 48, attempted: 4 })
+})
+
+
+test('снятие лотов проходит страницы и не трогает другой товар', async () => {
+  const personal = page => ({
+    id: page,
+    title: `Аукцион: Example — Страница ${page}/2`,
+    inventoryStart: 54,
+    slots: Array(90).fill(null),
+    selectedItem: null
+  })
+  const first = personal(1)
+  const second = personal(2)
+  const other = potion(8)
+  first.slots[0] = { name: 'netherite_scrap', count: 1 }
+  first.slots[1] = other
+  first.slots[53] = { name: 'paper', customName: 'Следующая страница' }
+  second.slots[2] = { name: 'netherite_scrap', count: 1 }
+  const clicks = []
+  const bot = {
+    _client: { state: 'play' },
+    currentWindow: first,
+    async clickWindow (slot, button, mode) {
+      clicks.push([slot, button, mode])
+      if (slot === 53) {
+        second.slots[54] = first.slots[54]
+        this.currentWindow = second
+        return
+      }
+      const slots = this.currentWindow.slots
+      const quantity = slots[slot].count + (slots[54]?.count || 0)
+      slots[54] = { name: 'netherite_scrap', count: quantity }
+      slots[slot] = null
+    }
+  }
+  assert.deepEqual(await removeAuctionLots(bot, first, 'Example', TRAP_SALE, () => true), { count: 2, units: 2 })
+  assert.deepEqual(clicks, [[0, 0, 0], [53, 0, 0], [2, 0, 0]])
+  assert.equal(first.slots[1], other)
+})
+
+test('снятие скрещёнок проверяет возврат именно выбранных зелий', async () => {
+  const { window, bot } = sale(45, 59)
+  window.title = 'Аукцион: Example'
+  window.slots[1] = potion(8, 1)
+  window.slots[2] = potion(8)
+  const clicks = []
+  bot.clickWindow = async (...args) => {
+    clicks.push(args)
+    window.slots[55] = window.slots[2]
+    window.slots[2] = null
+  }
+  assert.deepEqual(await removeAuctionLots(bot, window, 'Example', POTION_SALE, () => true), { count: 1, units: 8 })
+  assert.deepEqual(clicks, [[2, 0, 0]])
+  assert.equal(window.slots[1].count, 8)
 })

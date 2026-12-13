@@ -84,16 +84,95 @@ function saleMenuMatches (window, price) {
     window.inventoryStart === INVENTORY_START && Array.isArray(window.slots) && window.slots.length >= INVENTORY_END
 }
 
-function auctionScrapSnapshot (window, username, { matches, lotSize } = TRAP_SALE) {
+function personalAuctionMatches (window, username) {
+  if (!window) return false
   const title = toPlain(window.title)
   const owner = /(?:аукцион|auction)\s*:\s*([a-z0-9_]{3,16})(?![a-z0-9_])/i.exec(title)?.[1]
-  if (owner?.toLowerCase() !== username.toLowerCase() || window.inventoryStart !== INVENTORY_START ||
-      !Array.isArray(window.slots) || window.slots.length < INVENTORY_END) return null
+  return owner?.toLowerCase() === username.toLowerCase() && window.inventoryStart === INVENTORY_START &&
+    Array.isArray(window.slots) && window.slots.length >= INVENTORY_END
+}
 
+const inventoryCount = (window, matches) => window.slots.slice(INVENTORY_START, INVENTORY_END)
+  .reduce((total, item) => total + (matches(item) ? item.count : 0), 0)
+
+function auctionScrapSnapshot (window, username, { matches, lotSize } = TRAP_SALE) {
+  if (!personalAuctionMatches(window, username)) return null
   return {
     lots: window.slots.slice(0, SALE_SLOTS).filter(item => matches(item) && item.count === lotSize).length,
-    inventory: window.slots.slice(INVENTORY_START, INVENTORY_END)
-      .reduce((total, item) => total + (matches(item) ? item.count : 0), 0)
+    inventory: inventoryCount(window, matches)
+  }
+}
+
+async function removeAuctionLots (bot, initialWindow, username, { matches }, isActive) {
+  let count = 0
+  let units = 0
+  let window = initialWindow
+  const visited = new Set()
+  const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
+  const fingerprint = win => JSON.stringify([toPlain(win.title), ...win.slots.slice(0, INVENTORY_START)
+    .map(item => item ? [nameOf(item), item.count, labelOf(item), loreOf(item)] : null)])
+  const nextPage = item => /^(?:впер[её]д|next)$/iu.test(labelOf(item)) || /следующ(?:ая|ую)\s+страниц|след\.\s*страниц|страниц[а-яё]*\s+впер[её]д|next page/iu.test(labelOf(item) + ' ' + loreOf(item))
+
+  async function clickAndWait (slot, hasChanged, error) {
+    if (!isActive() || bot._client.state !== 'play' || bot.currentWindow !== window || window.selectedItem) {
+      throw new Error('Состояние аукциона изменилось перед кликом.')
+    }
+    let timer
+    try {
+      await Promise.race([
+        bot.clickWindow(slot, 0, 0),
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error('Сервер не ответил на клик.')), 2500)
+        })
+      ])
+    } finally {
+      clearTimeout(timer)
+    }
+    for (let attempt = 0; attempt < 30; attempt++) {
+      await delay(100)
+      if (!isActive() || bot._client.state !== 'play') throw new Error('Соединение с аукционом прервалось.')
+      const current = bot.currentWindow
+      if (personalAuctionMatches(current, username) && !current.selectedItem && hasChanged(current)) {
+        window = current
+        return
+      }
+    }
+    throw new Error(error)
+  }
+
+  try {
+    const deadline = Date.now() + 60_000
+    while (Date.now() < deadline) {
+      const slot = window.slots.slice(0, SALE_SLOTS).findIndex(matches)
+      if (slot >= 0) {
+        const quantity = window.slots[slot].count
+        if (!Number.isSafeInteger(quantity) || quantity <= 0) throw new Error('Не удалось определить размер лота.')
+        const before = inventoryCount(window, matches)
+        await clickAndWait(slot, current => inventoryCount(current, matches) === before + quantity,
+          `Сервер не подтвердил возврат лота из слота ${slot + 1} в инвентарь.`)
+        count++
+        units += quantity
+        visited.clear()
+        continue
+      }
+
+      const navigation = window.slots.slice(SALE_SLOTS, INVENTORY_START)
+        .map((item, index) => nextPage(item) ? index + SALE_SLOTS : -1).filter(slot => slot >= 0)
+      if (!navigation.length) {
+        const page = /(?:страница|page)\s*(\d+)\s*(?:\/|из)\s*(\d+)/iu.exec(toPlain(window.title))
+        if (page && Number(page[1]) < Number(page[2])) throw new Error('В аукционе есть ещё страницы, но кнопка перехода не распознана.')
+        return { count, units }
+      }
+      if (navigation.length > 1) throw new Error('Не удалось однозначно определить кнопку следующей страницы.')
+      const currentPage = fingerprint(window)
+      if (visited.has(currentPage)) throw new Error('Аукцион повторно открыл уже проверенную страницу.')
+      visited.add(currentPage)
+      await clickAndWait(navigation[0], current => fingerprint(current) !== currentPage,
+        'Сервер не открыл следующую страницу аукциона.')
+    }
+    return { count, units, error: 'Истекло время проверки аукциона.' }
+  } catch (e) {
+    return { count, units, error: e.message }
   }
 }
 
@@ -306,4 +385,4 @@ async function fillTrapSale (bot, window, isActive, maxLots = SALE_SLOTS, { matc
   return { count: filled.size, confirmation }
 }
 
-module.exports = { saleMenuMatches, fillTrapSale, auctionScrapSnapshot, confirmedListingCount, verifyTrapSale, TRAP_SALE, POTION_SALE }
+module.exports = { personalAuctionMatches, removeAuctionLots, saleMenuMatches, fillTrapSale, auctionScrapSnapshot, confirmedListingCount, verifyTrapSale, TRAP_SALE, POTION_SALE }
