@@ -44,9 +44,45 @@ function clearConfigurationListeners (client) {
   })
 }
 
+function watchConnection (client, timeoutMs = 60_000) {
+  let lastPacketAt = Date.now()
+  let lastKeepAliveAt = null
+  let lastPacket = 'ещё не получен'
+
+  client.on('packet', (_, metadata) => {
+    lastPacketAt = Date.now()
+    lastPacket = metadata.name
+  })
+  client.on('keep_alive', ({ keepAliveId }) => {
+    lastKeepAliveAt = Date.now()
+    client.write('keep_alive', { keepAliveId })
+  })
+
+  let timer
+  function check () {
+    const now = Date.now()
+    const remaining = timeoutMs - (now - lastPacketAt)
+    if (remaining > 0) {
+      timer = setTimeout(check, remaining)
+      timer.unref()
+      return
+    }
+
+    const keepAlive = lastKeepAliveAt == null ? 'не было' : `${Math.round((now - lastKeepAliveAt) / 1000)} с назад`
+    log(`[mc] входящих пакетов нет ${Math.round((now - lastPacketAt) / 1000)} с, последний: ${lastPacket}, keep_alive: ${keepAlive}, протокол: ${client.state}`)
+    client.end('packetTimeout')
+    // Не ждать закрытия соединения сервером, когда входящий поток уже остановился.
+    client.socket?.destroy()
+  }
+
+  timer = setTimeout(check, timeoutMs)
+  timer.unref()
+  client.once('end', () => clearTimeout(timer))
+}
+
 function attachProtocolFixes (client) {
   fixPositionTicks(client)
   clearConfigurationListeners(client)
 }
 
-module.exports = { attachProtocolFixes }
+module.exports = { attachProtocolFixes, watchConnection }

@@ -19,7 +19,7 @@ const { modCommand } = require('./commands')
 const { Sidebar, renderScoreboard } = require('./scoreboard')
 const { reportMenu, windowPhoto } = require('./reports')
 const { personalAuctionMatches, removeAuctionLots, saleMenuMatches, fillTrapSale, auctionScrapSnapshot, confirmedListingCount, verifyTrapSale, TRAP_SALE } = require('./trapSale')
-const { attachProtocolFixes } = require('./mcProtocol')
+const { attachProtocolFixes, watchConnection } = require('./mcProtocol')
 const { log } = require('./log')
 const fmt = require('./messages')
 const { parseAuctionSale } = require('./auctionSales')
@@ -126,7 +126,7 @@ class McSession extends EventEmitter {
       version: this.cfg.version,
       auth: 'offline',
       hideErrors: true,
-      checkTimeoutInterval: 60 * 1000
+      keepAlive: false
     })
     this.bot = bot
     try {
@@ -140,6 +140,7 @@ class McSession extends EventEmitter {
 
   _attach (bot) {
     attachProtocolFixes(bot._client)
+    watchConnection(bot._client)
     this.captcha = new CaptchaReader(bot)
     this.sidebar = new Sidebar(bot, () => { if (this.bot === bot) this._observeSidebar() })
 
