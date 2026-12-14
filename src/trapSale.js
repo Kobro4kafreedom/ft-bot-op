@@ -103,10 +103,11 @@ function auctionScrapSnapshot (window, username, { matches, lotSize } = TRAP_SAL
   }
 }
 
-async function removeAuctionLots (bot, initialWindow, username, { matches }, isActive) {
+async function removeAuctionLots (bot, initialWindow, username, { matches }, isActive, options = {}) {
   let count = 0
   let units = 0
   let window = initialWindow
+  let pending = options.pending
   const visited = new Set()
   const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
   const fingerprint = win => JSON.stringify([toPlain(win.title), ...win.slots.slice(0, INVENTORY_START)
@@ -141,17 +142,30 @@ async function removeAuctionLots (bot, initialWindow, username, { matches }, isA
   }
 
   try {
-    const deadline = Date.now() + 60_000
+    const deadline = options.deadline ?? Date.now() + 60_000
+    if (pending) {
+      const returned = inventoryCount(window, matches) - pending.before
+      if (returned === pending.quantity) {
+        count++
+        units += returned
+      } else if (returned !== 0) {
+        return { count, units, error: 'После обновления аукциона количество предметов изменилось. Проверь инвентарь.' }
+      }
+      pending = null
+    }
     while (Date.now() < deadline) {
       const slot = window.slots.slice(0, SALE_SLOTS).findIndex(matches)
       if (slot >= 0) {
         const quantity = window.slots[slot].count
         if (!Number.isSafeInteger(quantity) || quantity <= 0) throw new Error('Не удалось определить размер лота.')
         const before = inventoryCount(window, matches)
+        pending = { before, quantity }
         await clickAndWait(slot, current => inventoryCount(current, matches) === before + quantity,
           `Сервер не подтвердил возврат лота из слота ${slot + 1} в инвентарь.`)
         count++
         units += quantity
+        pending = null
+        await delay(options.slow ? 450 : 200)
         visited.clear()
         continue
       }
@@ -172,7 +186,7 @@ async function removeAuctionLots (bot, initialWindow, username, { matches }, isA
     }
     return { count, units, error: 'Истекло время проверки аукциона.' }
   } catch (e) {
-    return { count, units, error: e.message }
+    return { count, units, error: e.message, ...(pending && isActive() ? { pending } : {}) }
   }
 }
 

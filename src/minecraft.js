@@ -283,28 +283,53 @@ class McSession extends EventEmitter {
     }, 'аукциона')
   }
 
-  removeListings (profile) {
+  async removeListings (profile) {
     const bot = this.bot
     const username = this.cfg.username
-    if (this.trapSaleRunning || this.menuDone) return Promise.resolve({ error: 'Уже обрабатываю игровое меню. Повтори чуть позже.' })
-    if (bot?.currentWindow) return Promise.resolve({ error: 'Сначала закрой открытое игровое меню.' })
+    if (!bot || this.state !== 'working') return { error: 'Бот ещё не на анархии.' }
+    if (this.trapSaleRunning || this.menuDone) return { error: 'Уже обрабатываю игровое меню. Повтори чуть позже.' }
+    if (bot.currentWindow) return { error: 'Сначала закрой открытое игровое меню.' }
     if (typeof username !== 'string' || !/^[a-z0-9_]{3,16}$/i.test(username)) {
-      return Promise.resolve({ error: 'Не удалось определить Minecraft-ник бота.' })
+      return { error: 'Не удалось определить Minecraft-ник бота.' }
     }
 
-    return this._captureMenu(`/ah ${username}`, window => {
-      if (!personalAuctionMatches(window, username)) return null
-      return async isActive => {
-        try {
-          return await removeAuctionLots(bot, window, username, profile, isActive)
-        } finally {
-          const current = bot.currentWindow
-          if (current !== window && isActive() && bot._client.state === 'play' && personalAuctionMatches(current, username)) {
-            try { bot.closeWindow(current) } catch (e) { log('[mc] не закрыл личный аукцион:', e.message) }
+    const deadline = Date.now() + 65_000
+    let count = 0
+    let units = 0
+    let pending
+    let consecutiveFailures = 0
+    let slow = false
+    this.trapSaleRunning = true
+    try {
+      while (true) {
+        if (this.bot !== bot || this.state !== 'working') return { count, units, error: 'Соединение с аукционом прервалось.' }
+        const result = await this._captureMenu(`/ah ${username}`, window => {
+          if (!personalAuctionMatches(window, username)) return null
+          return async isActive => {
+            try {
+              return await removeAuctionLots(bot, window, username, profile, isActive, { deadline, pending, slow })
+            } finally {
+              const current = bot.currentWindow
+              if (current !== window && isActive() && bot._client.state === 'play' && personalAuctionMatches(current, username)) {
+                try { bot.closeWindow(current) } catch (e) { log('[mc] не закрыл личный аукцион:', e.message) }
+              }
+            }
           }
-        }
+        }, 'личного аукциона')
+        count += result.count || 0
+        units += result.units || 0
+        if (!result.error) return { count, units }
+        if (!result.pending || bot.currentWindow || Date.now() >= deadline) return { count, units, error: result.error }
+        consecutiveFailures = result.count ? 0 : consecutiveFailures + 1
+        if (consecutiveFailures >= 3) return { count, units, error: result.error }
+        pending = result.pending
+        slow = true
+        log('[mc] обновляю аукцион после неподтверждённого клика:', result.error)
+        await new Promise(resolve => setTimeout(resolve, 750))
       }
-    }, 'личного аукциона')
+    } finally {
+      this.trapSaleRunning = false
+    }
   }
 
   async sellTraps (price, maxLots, profile = TRAP_SALE) {

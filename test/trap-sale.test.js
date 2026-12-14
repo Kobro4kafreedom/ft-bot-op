@@ -351,3 +351,20 @@ test('снятие скрещёнок проверяет возврат имен
   assert.deepEqual(clicks, [[2, 0, 0]])
   assert.equal(window.slots[1].count, 8)
 })
+
+test('после обновления аукциона снятие учитывает поздний возврат и продолжает со свежего списка', async () => {
+  const { window, bot } = sale(45, 59)
+  window.title = 'Аукцион: Example'
+  window.slots[2] = { name: 'netherite_scrap', count: 1 }
+  const clicks = []
+  bot.clickWindow = async (...args) => {
+    clicks.push(args)
+    window.slots[54].count++
+    window.slots[2] = null
+  }
+
+  const result = await removeAuctionLots(bot, window, 'Example', TRAP_SALE, () => true,
+    { pending: { before: 58, quantity: 1 } })
+  assert.deepEqual(result, { count: 2, units: 2 })
+  assert.deepEqual(clicks, [[2, 0, 0]])
+})
