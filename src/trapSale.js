@@ -399,4 +399,4 @@ async function fillTrapSale (bot, window, isActive, maxLots = SALE_SLOTS, { matc
   return { count: filled.size, confirmation }
 }
 
-module.exports = { personalAuctionMatches, removeAuctionLots, saleMenuMatches, fillTrapSale, auctionScrapSnapshot, confirmedListingCount, verifyTrapSale, TRAP_SALE, POTION_SALE }
+module.exports = { labelOf, personalAuctionMatches, removeAuctionLots, saleMenuMatches, fillTrapSale, auctionScrapSnapshot, confirmedListingCount, verifyTrapSale, TRAP_SALE, POTION_SALE }

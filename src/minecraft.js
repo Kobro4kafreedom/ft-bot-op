@@ -17,6 +17,8 @@ const { CaptchaReader } = require('./captcha')
 const { toPlain, findHover, segments, colorKind } = require('./text')
 const { modCommand } = require('./commands')
 const { Sidebar, renderScoreboard } = require('./scoreboard')
+const { isEnderChest, takeTraps } = require('./enderChest')
+const { renderView } = require('./view')
 const { reportMenu, windowPhoto } = require('./reports')
 const { personalAuctionMatches, removeAuctionLots, saleMenuMatches, fillTrapSale, auctionScrapSnapshot, confirmedListingCount, verifyTrapSale, TRAP_SALE } = require('./trapSale')
 const { attachProtocolFixes, watchConnection } = require('./mcProtocol')
@@ -281,6 +283,25 @@ class McSession extends EventEmitter {
       if (!Number.isInteger(size) || size < 9 || size > 54 || size % 9 !== 0 || window.slots.length < size) return null
       return () => ({ png: windowPhoto(window, size) })
     }, 'аукциона')
+  }
+
+  collectTraps () {
+    const bot = this.bot
+    if (this.trapSaleRunning || bot?.currentWindow) return { error: 'Игровое меню занято.' }
+    return this._captureMenu('/ec', window => {
+      if (!isEnderChest(window)) return null
+      return active => takeTraps(bot, window, () => active() && this.bot === bot && this.state === 'working')
+    }, 'эндер-сундука')
+  }
+
+  screenshot () {
+    const bot = this.bot
+    if (bot?._client.state !== 'play' || !bot.entity?.position) return null
+    const menu = bot.currentWindow
+    if (menu && menu.inventoryStart > 0 && menu.inventoryStart <= 54 && menu.inventoryStart % 9 === 0) {
+      return windowPhoto(menu, menu.inventoryStart)
+    }
+    return renderView(bot)
   }
 
   async removeListings (profile) {

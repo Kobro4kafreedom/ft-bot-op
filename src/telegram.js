@@ -15,6 +15,8 @@ const HELP = [
   'Команды бота:', '/status — состояние и координаты', '/connect — подключиться', '/quit — отключиться',
   '/captcha — найти капчу', '/login — повторить авторизацию', '/farm — включить/выключить фарм',
   '/report menu ник — скриншоты репортов', '/ah — снимок аукциона Kobro4ka_freedom', 'stst — изображение скорборда', 'фильтры — фильтры игрового чата',
+  '/ec, ec, ек — забрать трапки из эндер-сундука',
+  '/скрин, скрин — вид от первого лица или открытое меню',
   '/убрать — снять с аукциона трапки или скрещёнки',
   '/партии — история выставлений и выручка',
   'трапки / trap — выставить «Трапки» по одной штуке',
@@ -385,6 +387,25 @@ function createTelegram (cfg, mc) {
     const reply = value => ctx.reply(value)
     if (isOwner(id)) {
       const chat = ctx.chat.id
+      if (/^\/?(?:ec|ек)$/i.test(text)) {
+        const { count, error } = await mc.collectTraps()
+        const message = count ? `📦 Забрано трапок: ${count}.` : ''
+        return reply(error ? [message, '⚠️ ' + error].filter(Boolean).join('\n') : message || 'В эндер-сундуке нет трапок.')
+      }
+      if (/^\/?скрин$/i.test(text)) {
+        try {
+          const png = mc.screenshot()
+          if (!png) return reply('Мир ещё не загружен. Повтори чуть позже.')
+          try {
+            return await ctx.replyWithPhoto(Input.fromBuffer(png, 'view.png'))
+          } catch {
+            return await ctx.replyWithDocument(Input.fromBuffer(png, 'view.png'))
+          }
+        } catch (e) {
+          console.error('[tg] screenshot:', e.message)
+          return reply('⚠️ Не удалось отправить снимок.')
+        }
+      }
       if (/^\/?убрать$/i.test(text)) {
         const token = String(ctx.message.message_id)
         removalPrompts.set(chat, token)
