@@ -7,6 +7,7 @@ const STATUS = [
   ['ready', /^(?:please wait for the remote side to accept(?: your)? (?:session|connection) request|подождите,? пока удал[её]нная сторона примет ваш запрос на сеанс|ожидайте подтверждения подключения удалённой стороной|ожидание подтверждения подключения)[.!…\s]*$/iu],
   ['unavailable', /^(?:id does not exist|id не существует|invalid id|неверный id|недействительный id)[.!]?$/iu],
   ['unavailable', /^(?:the target device is offline or does not exist|remote (?:desktop|device) is offline|удал[её]нное устройство не в сети|устройство не в сети или не существует)[.!]?$/iu],
+  ['unavailable', /^failed to connect:\s*(?:the target device is offline or does not exist|id does not exist)[.!:\s]*(?:please try later[.!]?)?$/iu],
   ['error', /^(?:failed to connect(?: to (?:rendezvous|relay) server)?|connection failed|connection error|не удалось подключиться|ошибка подключения|невозможно подключиться к (?:промежуточному серверу|ретранслятору))[.!:]?$/iu]
 ]
 
