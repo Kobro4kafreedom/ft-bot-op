@@ -47,6 +47,33 @@ test('сообщение проверки меняется во время ра�
   assert.equal(events.length, 4)
 })
 
+test('запуск проверки не ждёт отправки сообщения Telegram', async () => {
+  const { reportRustDeskCheck } = require('../src/telegram')
+  let releaseProgress
+  let started
+  const progress = new Promise(resolve => { releaseProgress = resolve })
+  const running = new Promise(resolve => { started = resolve })
+  const png = Buffer.from('original-frame')
+  const photos = []
+  const ctx = {
+    chat: { id: 1 },
+    reply: () => progress,
+    replyWithPhoto: async photo => photos.push(photo.source),
+    telegram: { deleteMessage: async () => {} }
+  }
+  const job = reportRustDeskCheck(ctx, {
+    check: async () => {
+      started()
+      return { status: 'ready', png }
+    }
+  }, '42')
+  await running
+  assert.equal(photos.length, 0)
+  releaseProgress({ message_id: 2 })
+  await job
+  assert.deepEqual(photos, [png])
+})
+
 test('Telegram направляет цифры в RustDesk, сохраняя ввод капчи, цены и явный переход', async t => {
   const fs = require('node:fs')
   const { EventEmitter } = require('node:events')
@@ -143,16 +170,14 @@ function words (text, line = 1, top = 10) {
   return text.split(' ').map((word, i) => ['5', '1', '1', '1', line, i + 1, 10 + i * 22, top, 20, 10, '95', word].join('\t'))
 }
 
-test('если за диалогом есть другое содержимое, отправляется только распознанный статус', () => {
+test('распознанный диалог возвращает весь снимок окна, включая его оформление', () => {
   const image = new PNG({ width: 300, height: 100 })
   image.data.fill(255)
   const png = PNG.sync.write(image)
   for (const [phrase, expected] of [['Password Required', 'ready'], ['ID does not exist', 'unavailable'], ['Connection failed', 'error']]) {
-    const result = statusScreenshot(png, [header, ...words(phrase), ...words('Other desktop contents', 2, 70)].join('\n'))
+    const result = statusScreenshot(png, [header, ...words(phrase), ...words('RustDesk window controls', 2, 70)].join('\n'))
     assert.equal(result.status, expected)
-    const crop = PNG.sync.read(result.png)
-    assert.equal(crop.height, 10)
-    assert.ok(crop.width < image.width)
+    assert.deepEqual(result.png, png)
   }
   assert.equal(statusScreenshot(png, [header, ...words('Connecting'), ...words('Other desktop contents', 2, 70)].join('\n')), null)
   const unavailable = statusScreenshot(png, [header, ...words('Connection Error'), ...words('ID does not exist', 2, 30)].join('\n'))
@@ -179,10 +204,10 @@ test('тёмное окно с центральным диалогом возв�
   }
   const offset = (150 * image.width + 75) * 4
   image.data[offset] = 255
-  const otherContent = PNG.sync.write(image)
-  const result = statusScreenshot(otherContent, [header, ...phrase('ID не существует')].join('\n'))
+  const decorativeWindow = PNG.sync.write(image)
+  const result = statusScreenshot(decorativeWindow, [header, ...phrase('ID не существует')].join('\n'))
   assert.equal(result.status, 'unavailable')
-  assert.ok(PNG.sync.read(result.png).width < image.width)
+  assert.deepEqual(result.png, decorativeWindow)
 })
 
 test('ожидание согласия определяется по строкам из разных блоков OCR и возвращает исходный кадр', () => {
@@ -195,9 +220,7 @@ test('ожидание согласия определяется по строк
     }
   }
   const png = PNG.sync.write(image)
-  // Coordinates from the centered OCR crop, rather than the original window.
-  const left = 120
-  const top = 90
+  // Coordinates from the centered OCR crop, independent of the original PNG.
   const dialog = lines => [header, ...lines.flatMap((line, block) => line.split(' ').map((word, i) =>
     ['5', '1', block + 1, '1', '1', i + 1, 150 + i * 36, 160 + block * 22, 34, 15, '95', word].join('\t')
   ))].join('\n')
@@ -206,9 +229,9 @@ test('ожидание согласия определяется по строк
     ['Подождите, пока', 'удалённая сторона примет', 'ваш запрос на сеанс...'],
     ['Please wait for the remote side', 'to accept your session request...']
   ]) {
-    const result = statusScreenshot(png, dialog(lines), left, top)
+    const result = statusScreenshot(png, dialog(lines))
     assert.equal(result.status, 'ready')
     assert.deepEqual(result.png, png)
   }
-  assert.equal(statusScreenshot(png, dialog(['Connecting', 'Please wait...']), left, top), null)
+  assert.equal(statusScreenshot(png, dialog(['Connecting', 'Please wait...'])), null)
 })

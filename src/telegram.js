@@ -47,27 +47,32 @@ async function reportRustDeskCheck (ctx, rustDesk, value) {
   if (!id) return ctx.reply('Укажи один числовой ID RustDesk.')
   const label = id.length > 40 ? `${id.slice(0, 24)}…${id.slice(-8)}` : id
   const progressText = frame => `🔎 RustDesk ${label}\nПроверяю подключение${'.'.repeat(frame + 1)}`
-  const progress = await ctx.reply(progressText(0))
+  const progressRequest = ctx.reply(progressText(0)).catch(() => null)
+  // Launch the connection while Telegram delivers the progress message.
+  const checking = Promise.resolve().then(() => rustDesk.check(id)).catch(error => {
+    console.error('[rustdesk] ошибка проверки:', error.code || error.name)
+    return { error: 'Не удалось завершить проверку подключения.' }
+  })
+  const progress = await progressRequest
   const edit = text => ctx.telegram.editMessageText(ctx.chat.id, progress.message_id, undefined, text)
   let frame = 0
   let pendingEdit = null
   const animation = setInterval(() => {
-    if (pendingEdit) return
+    if (!progress || pendingEdit) return
     frame = (frame + 1) % 3
     pendingEdit = edit(progressText(frame)).catch(() => {}).finally(() => { pendingEdit = null })
   }, 1500)
   animation.unref()
   let result
   try {
-    result = await rustDesk.check(id)
-  } catch (error) {
-    console.error('[rustdesk] ошибка проверки:', error.code || error.name)
-    result = { error: 'Не удалось завершить проверку подключения.' }
+    result = await checking
   } finally {
     clearInterval(animation)
-    if (pendingEdit) await pendingEdit
   }
-  const finish = text => edit(text).catch(() => ctx.reply(text))
+  const finish = async text => {
+    if (pendingEdit) await pendingEdit
+    return progress ? edit(text).catch(() => ctx.reply(text)) : ctx.reply(text)
+  }
   if (result.error) return finish(`⚠️ RustDesk ${label}\n${result.error}`)
   const statuses = {
     ready: '✅ ID доступен. RustDesk ожидает подтверждения или пароль.',
@@ -81,7 +86,8 @@ async function reportRustDeskCheck (ctx, rustDesk, value) {
     } catch (error) {
       await ctx.replyWithDocument(Input.fromBuffer(result.png, 'rustdesk-status.png'), { caption })
     }
-    return ctx.telegram.deleteMessage(ctx.chat.id, progress.message_id).catch(() => finish(caption))
+    if (pendingEdit) await pendingEdit
+    if (progress) return ctx.telegram.deleteMessage(ctx.chat.id, progress.message_id).catch(() => finish(caption))
   } catch (error) {
     return finish(`${caption}\n⚠️ Не удалось отправить снимок.`)
   }
