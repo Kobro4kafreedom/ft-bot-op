@@ -184,3 +184,31 @@ test('тёмное окно с центральным диалогом возв�
   assert.equal(result.status, 'unavailable')
   assert.ok(PNG.sync.read(result.png).width < image.width)
 })
+
+test('ожидание согласия определяется по строкам из разных блоков OCR и возвращает исходный кадр', () => {
+  const image = new PNG({ width: 800, height: 600 })
+  image.data.fill(255)
+  for (let y = 220; y < 380; y++) {
+    for (let x = 245; x < 555; x++) {
+      const offset = (y * image.width + x) * 4
+      image.data[offset] = image.data[offset + 1] = image.data[offset + 2] = 220
+    }
+  }
+  const png = PNG.sync.write(image)
+  // Coordinates from the centered OCR crop, rather than the original window.
+  const left = 120
+  const top = 90
+  const dialog = lines => [header, ...lines.flatMap((line, block) => line.split(' ').map((word, i) =>
+    ['5', '1', block + 1, '1', '1', i + 1, 150 + i * 36, 160 + block * 22, 34, 15, '95', word].join('\t')
+  ))].join('\n')
+  for (const lines of [
+    ['Please wait for the', 'remote side to accept', 'your session request...'],
+    ['Подождите, пока', 'удалённая сторона примет', 'ваш запрос на сеанс...'],
+    ['Please wait for the remote side', 'to accept your session request...']
+  ]) {
+    const result = statusScreenshot(png, dialog(lines), left, top)
+    assert.equal(result.status, 'ready')
+    assert.deepEqual(result.png, png)
+  }
+  assert.equal(statusScreenshot(png, dialog(['Connecting', 'Please wait...']), left, top), null)
+})

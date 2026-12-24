@@ -7,6 +7,8 @@ const { PNG } = require('pngjs')
 const STATUS = [
   ['ready', /^(?:password required|confirm rustdesk password|требуется пароль|необходим пароль|введите пароль|подтвердить пароль rustdesk)[.!]?$/iu],
   ['ready', /^(?:please wait for the remote side to accept(?: your)? (?:session|connection) request|подождите,? пока удал[её]нная сторона примет ваш запрос на сеанс|ожидайте подтверждения подключения удалённой стороной|ожидание подтверждения подключения)[.!…\s]*$/iu],
+  // The approval dialog wraps across independently recognized OCR blocks.
+  ['ready', /^(?:please wait for the remote side(?: to accept)?|(?:to )?accept your (?:session|connection) request|remote side (?:to )?accept your (?:session|connection) request|waiting for (?:the )?remote side to (?:accept|confirm)(?: your (?:session|connection) request)?|подождите,? пока удал[её]нная сторона|примет ваш запрос на сеанс|ожидание подтверждения удал[её]нной стороной)[.!…\s]*$/iu],
   ['unavailable', /^(?:id does not exist|id не существует|invalid id|неверный id|недействительный id)[.!]?$/iu],
   ['unavailable', /^(?:the target device is offline or does not exist|remote (?:desktop|device) is offline|удал[её]нное устройство не в сети|устройство не в сети или не существует)[.!]?$/iu],
   ['unavailable', /^failed to connect:\s*(?:the target device is offline or does not exist|id does not exist)[.!:\s]*(?:please try later[.!]?)?$/iu],
@@ -20,7 +22,7 @@ function parseId (value) {
   return null
 }
 
-// The pre-authentication RustDesk window has an empty dark viewport and a
+// The pre-authentication RustDesk window has an empty neutral viewport and a
 // centered dialog. Reject a full screenshot if anything else is visible.
 function hasBlankViewport (image, bounds) {
   const { width, height, data } = image
@@ -29,7 +31,7 @@ function hasBlankViewport (image, bounds) {
   const footer = Math.min(28, Math.floor(height * 0.05))
   const base = (Math.floor(height / 2) * width + Math.floor(width * 0.04)) * 4
   const [red, green, blue] = data.subarray(base, base + 3)
-  if (Math.max(red, green, blue) > 24) return false
+  if (Math.max(red, green, blue) - Math.min(red, green, blue) > 16) return false
 
   let left = width, right = 0, top = height, bottom = 0
   for (let y = header; y < height - footer; y++) {
@@ -49,7 +51,7 @@ function hasBlankViewport (image, bounds) {
 
 // Tesseract recognizes the connection dialog. Export the original window PNG
 // on an empty pre-auth screen; retain just the status text in other layouts.
-function statusScreenshot (png, tsv) {
+function statusScreenshot (png, tsv, offsetX = 0, offsetY = 0) {
   const lines = new Map()
   for (const row of String(tsv).split(/\r?\n/).slice(1)) {
     const cells = row.split('\t')
@@ -58,18 +60,24 @@ function statusScreenshot (png, tsv) {
     if (![left, top, width, height].every(Number.isFinite) || width <= 0 || height <= 0) continue
     const key = cells.slice(1, 5).join(':')
     if (!lines.has(key)) lines.set(key, [])
-    lines.get(key).push({ text: cells[11].trim(), left, top, width, height })
+    lines.get(key).push({ text: cells[11].trim(), left: left + offsetX, top: top + offsetY, width, height })
   }
-  const rows = [...lines.entries()]
+  const rows = [...lines.values()].sort((a, b) => a[0].top - b[0].top || a[0].left - b[0].left)
   const candidates = []
   for (let i = 0; i < rows.length; i++) {
-    const [key, words] = rows[i]
+    const words = rows[i]
     candidates.push(words)
     let combined = words
-    for (let j = i + 1; j < Math.min(rows.length, i + 3); j++) {
+    for (let j = i + 1; j < Math.min(rows.length, i + 4); j++) {
       const next = rows[j]
-      if (key.split(':').slice(0, 3).join(':') !== next[0].split(':').slice(0, 3).join(':')) break
-      combined = [...combined, ...next[1]]
+      const previous = rows[j - 1]
+      const gap = next[0].top - previous[0].top
+      const height = Math.max(previous[0].height, next[0].height)
+      const previousRight = Math.max(...previous.map(word => word.left + word.width))
+      const nextRight = Math.max(...next.map(word => word.left + word.width))
+      if (gap < height / 2 || gap > Math.max(50, height * 3)) break
+      if (next[0].left > previousRight + height || previous[0].left > nextRight + height) break
+      combined = [...combined, ...next]
       candidates.push(combined)
     }
   }
@@ -90,6 +98,22 @@ function statusScreenshot (png, tsv) {
     }
   }
   return null
+}
+
+async function recognizeStatus (host, languages, screenshot) {
+  const opts = ['stdin', 'stdout', '-l', languages]
+  const first = await run(host.ocr, [...opts, '--psm', '11', 'tsv'], screenshot)
+  const result = statusScreenshot(screenshot, first.toString())
+  if (result) return result
+
+  // A centered, multi-line dialog is easier to recognize as a single block.
+  const source = PNG.sync.read(screenshot)
+  const left = Math.floor(source.width * 0.15)
+  const top = Math.floor(source.height * 0.15)
+  const crop = new PNG({ width: source.width - left * 2, height: source.height - top * 2 })
+  PNG.bitblt(source, crop, left, top, crop.width, crop.height, 0, 0)
+  const second = await run(host.ocr, [...opts, '--psm', '6', 'tsv'], PNG.sync.write(crop))
+  return statusScreenshot(screenshot, second.toString(), left, top)
 }
 
 function run (program, args, input) {
@@ -190,23 +214,24 @@ function createRustDeskCheck (cfg) {
         if (launchError) throw launchError
         for (const windowId of await windows(host.xdotool)) {
           if (before.has(windowId)) continue
-          const title = await run(host.xdotool, ['getwindowname', windowId]).catch(() => null)
-          const titleIds = title?.toString().match(/\d(?:[\d \t\u00a0\u202f]*\d)?/g) || []
-          if (!titleIds.some(value => parseId(value) === id)) continue
           if (selected !== windowId) {
+            // Follow the same verified window even if RustDesk changes its title.
+            if (selected) continue
+            const title = await run(host.xdotool, ['getwindowname', windowId]).catch(() => null)
+            const titleIds = title?.toString().match(/\d(?:[\d \t\u00a0\u202f]*\d)?/g) || []
+            if (!titleIds.some(value => parseId(value) === id)) continue
             selected = windowId
             await run(host.xdotool, ['windowsize', windowId, '100%', '100%']).catch(() => {})
             await run(host.xdotool, ['windowmove', windowId, '0', '0']).catch(() => {})
           }
           const screenshot = await run(host.capture, ['-window', windowId, 'png:-']).catch(() => null)
           if (!screenshot) continue
-          const tsv = await run(host.ocr, ['stdin', 'stdout', '-l', languages, '--psm', '11', 'tsv'], screenshot)
-          const result = statusScreenshot(screenshot, tsv.toString())
+          const result = await recognizeStatus(host, languages, screenshot)
           if (result) return { id, ...result }
         }
         await sleep(300)
       }
-      return { error: 'Не удалось распознать окно подключения RustDesk за 25 секунд.' }
+      return { error: selected ? 'Окно RustDesk найдено, но состояние подключения не распознано за 25 секунд.' : 'Не удалось найти новое окно RustDesk для этого ID за 25 секунд.' }
     } catch (error) {
       console.error('[rustdesk] ошибка проверки:', error.code || error.name)
       return { error: 'Не удалось проверить подключение. Проверь клиент RustDesk, X11, xdotool, ImageMagick и Tesseract на хосте.' }
