@@ -10,7 +10,7 @@ const { auctionSalesText, parseAuctionSale, creditAuctionBatch, auctionBatchesTe
 const { TRAP_SALE, POTION_SALE } = require('./trapSale')
 const { reportPhotos } = require('./reports')
 const { createWebLogin } = require('./webLogin')
-const { createRustDeskCheck } = require('./rustdeskCheck')
+const { createRustDeskCheck, parseId } = require('./rustdeskCheck')
 
 const HELP = [
   'Команды бота:', '/status — состояние и координаты', '/connect — подключиться', '/quit — отключиться',
@@ -18,7 +18,8 @@ const HELP = [
   '/report menu ник — скриншоты репортов', '/ah — снимок аукциона Kobro4ka_freedom', 'stst — изображение скорборда', 'фильтры — фильтры игрового чата',
   '/ec, ec, ек — забрать трапки из эндер-сундука',
   '/скрин, скрин — вид от первого лица или открытое меню',
-  '/rustdesk ID — проверить подключение RustDesk по ID, полученному от владельца устройства',
+  'Цифры или /rustdesk ID — проверить подключение RustDesk по ID, полученному от владельца устройства',
+  '/an312 — перейти на анархию (укажи нужный номер)',
   '/убрать — снять с аукциона трапки или скрещёнки',
   '/партии — история выставлений и выручка',
   'трапки / trap — выставить «Трапки» по одной штуке',
@@ -38,6 +39,51 @@ function makeAgent (url) {
   }
   const { HttpsProxyAgent } = require('https-proxy-agent')
   return new HttpsProxyAgent(url)
+}
+
+async function reportRustDeskCheck (ctx, rustDesk, value) {
+  const id = parseId(value)
+  if (!id) return ctx.reply('Укажи один числовой ID RustDesk.')
+  const label = id.length > 40 ? `${id.slice(0, 24)}…${id.slice(-8)}` : id
+  const progressText = frame => `🔎 RustDesk ${label}\nПроверяю подключение${'.'.repeat(frame + 1)}`
+  const progress = await ctx.reply(progressText(0))
+  const edit = text => ctx.telegram.editMessageText(ctx.chat.id, progress.message_id, undefined, text)
+  let frame = 0
+  let pendingEdit = null
+  const animation = setInterval(() => {
+    if (pendingEdit) return
+    frame = (frame + 1) % 3
+    pendingEdit = edit(progressText(frame)).catch(() => {}).finally(() => { pendingEdit = null })
+  }, 1500)
+  animation.unref()
+  let result
+  try {
+    result = await rustDesk.check(id)
+  } catch (error) {
+    console.error('[rustdesk] ошибка проверки:', error.code || error.name)
+    result = { error: 'Не удалось завершить проверку подключения.' }
+  } finally {
+    clearInterval(animation)
+    if (pendingEdit) await pendingEdit
+  }
+  const finish = text => edit(text).catch(() => ctx.reply(text))
+  if (result.error) return finish(`⚠️ RustDesk ${label}\n${result.error}`)
+  const statuses = {
+    ready: '✅ ID доступен. RustDesk ожидает подтверждения или пароль.',
+    unavailable: '❌ Устройство не найдено или недоступно.',
+    error: '⚠️ Ошибка подключения RustDesk.'
+  }
+  const caption = `RustDesk ${label}\n${statuses[result.status]}`
+  try {
+    try {
+      await ctx.replyWithPhoto(Input.fromBuffer(result.png, 'rustdesk-status.png'), { caption })
+    } catch (error) {
+      await ctx.replyWithDocument(Input.fromBuffer(result.png, 'rustdesk-status.png'), { caption })
+    }
+    return ctx.telegram.deleteMessage(ctx.chat.id, progress.message_id).catch(() => finish(caption))
+  } catch (error) {
+    return finish(`${caption}\n⚠️ Не удалось отправить снимок.`)
+  }
 }
 
 function createTelegram (cfg, mc) {
@@ -249,19 +295,7 @@ function createTelegram (cfg, mc) {
   tg.command('rustdesk', async ctx => {
     if (!isOwner(ctx.from.id) || ctx.chat?.type !== 'private') return
     const id = ctx.message.text.replace(/^\/rustdesk(?:@\w+)?\s*/i, '')
-    const result = await rustDesk.check(id)
-    if (result.error) return ctx.reply(`⚠️ RustDesk: ${result.error}`)
-    const statuses = {
-      ready: 'ID доступен. RustDesk ожидает подтверждения или пароль.',
-      unavailable: 'Устройство не найдено или недоступно.',
-      error: 'Ошибка подключения RustDesk.'
-    }
-    const caption = `RustDesk ${result.id}\n${statuses[result.status]}`
-    try {
-      return await ctx.replyWithPhoto(Input.fromBuffer(result.png, 'rustdesk-status.png'), { caption })
-    } catch (error) {
-      return ctx.replyWithDocument(Input.fromBuffer(result.png, 'rustdesk-status.png'), { caption })
-    }
+    return reportRustDeskCheck(ctx, rustDesk, id)
   })
   tg.command('connect', ctx => isOwner(ctx.from.id) ? ctx.reply(mc.start() ? 'Подключаюсь…' : 'Я уже на сервере.') : undefined)
   tg.command('quit', ctx => isOwner(ctx.from.id) ? ctx.reply(mc.stop() ? 'Выхожу с сервера…' : 'Я и так не на сервере.') : undefined)
@@ -407,6 +441,9 @@ function createTelegram (cfg, mc) {
     const reply = value => ctx.reply(value)
     if (isOwner(id)) {
       const chat = ctx.chat.id
+      if (mc.waitingForCaptcha && /^\d+$/.test(text)) {
+        const r = mc.handleText(text); if (r) return reply(r); return
+      }
       if (/^\/?(?:ec|ек)$/i.test(text)) {
         const { count, error } = await mc.collectTraps()
         const message = count ? `📦 Забрано трапок: ${count}.` : ''
@@ -526,12 +563,13 @@ function createTelegram (cfg, mc) {
       if (await panel.onNick(text)) return
       return reply(fmt.helperHint)
     }
-    if (mc.waitingForCaptcha && /^\d+$/.test(text)) {
-      const r = mc.handleText(text); if (r) return reply(r); return
-    }
     if (c?.type === 'farm') return reply(mc.toggleFarm())
     if (c?.type === 'stats') return openLiveMenu(ctx, 'stats')
     if (await panel.onReason(text, ref(ctx.chat.id, ctx.message))) return
+    if (!c && parseId(text) !== null) {
+      if (ctx.chat?.type !== 'private') return
+      return reportRustDeskCheck(ctx, rustDesk, text)
+    }
     if (c) {
       switch (c.type) {
         case 'help': return reply(HELP)
@@ -693,4 +731,4 @@ function createTelegram (cfg, mc) {
   return { tg, send, launch: (...args) => tg.launch(...args), stop: signal => tg.stop(signal), close: () => { clearInterval(liveMenuTimer); liveMenus.clear(); return webLogin.close() } }
 }
 
-module.exports = { createTelegram }
+module.exports = { createTelegram, reportRustDeskCheck }

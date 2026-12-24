@@ -6,8 +6,92 @@ const { createRustDeskCheck, parseId, statusCrop } = require('../src/rustdeskChe
 test('RustDesk принимает только один числовой ID', () => {
   assert.equal(parseId('123 456 789'), '123456789')
   assert.equal(parseId('1234567890'), '1234567890')
-  for (const value of ['123456789 987654321', '123456789; id', '10.0.0.1', '--password', '', '123']) {
+  assert.equal(parseId('7'), '7')
+  assert.equal(parseId('001234567890123456789'), '001234567890123456789')
+  for (const value of ['123456789 987654321', '123456789; id', '10.0.0.1', '--password', '']) {
     assert.equal(parseId(value), null)
+  }
+})
+
+test('сообщение проверки меняется во время работы и удаляется после снимка', async t => {
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  const { reportRustDeskCheck } = require('../src/telegram')
+  const events = []
+  let complete
+  let started
+  const running = new Promise(resolve => { started = resolve })
+  const rustDesk = { check: id => new Promise(resolve => { complete = value => resolve({ id, ...value }); started() }) }
+  const ctx = {
+    chat: { id: 1 },
+    reply: async text => { events.push(['reply', text]); return { message_id: 2 } },
+    replyWithPhoto: async (_photo, extra) => events.push(['photo', extra.caption]),
+    telegram: {
+      editMessageText: async (_chat, _message, _inline, text) => events.push(['edit', text]),
+      deleteMessage: async () => events.push(['delete'])
+    }
+  }
+  const job = reportRustDeskCheck(ctx, rustDesk, '42')
+  await running
+  assert.match(events[0][1], /Проверяю подключение\.$/)
+  t.mock.timers.tick(1500)
+  assert.match(events[1][1], /Проверяю подключение\.\.$/)
+  complete({ status: 'ready', png: Buffer.from('fake') })
+  await job
+  assert.match(events[2][1], /ID доступен/)
+  assert.deepEqual(events[3], ['delete'])
+  t.mock.timers.tick(5000)
+  assert.equal(events.length, 4)
+})
+
+test('Telegram направляет цифры в RustDesk, сохраняя ввод капчи, цены и явный переход', async t => {
+  const fs = require('node:fs')
+  const { EventEmitter } = require('node:events')
+  const { Context } = require('telegraf')
+  const { createTelegram } = require('../src/telegram')
+  const writes = fs.writeFileSync
+  const renames = fs.renameSync
+  t.mock.method(fs, 'writeFileSync', (file, ...args) => {
+    if (!String(file).endsWith('telegram_users.json.tmp')) return writes(file, ...args)
+  })
+  t.mock.method(fs, 'renameSync', (file, ...args) => {
+    if (!String(file).endsWith('telegram_users.json.tmp')) return renames(file, ...args)
+  })
+  const mc = new EventEmitter()
+  const inGame = []
+  const prices = []
+  mc.handleText = text => { inGame.push(text); return 'Minecraft' }
+  mc.sellTraps = async price => { prices.push(price); return { error: 'Test' } }
+  const chat = createTelegram({ ownerId: '12345', tgToken: 'test' }, mc)
+  const replies = []
+  const api = {
+    sendMessage: async (_id, text) => { replies.push(text); return { message_id: replies.length } },
+    editMessageText: async (_id, _message, _inline, text) => { replies.push(text) },
+    editMessageReplyMarkup: async () => {}
+  }
+  chat.tg.telegram.editMessageReplyMarkup = api.editMessageReplyMarkup
+  let nextId = 0
+  const send = async text => {
+    const message = { text, message_id: ++nextId, chat: { id: 12345, type: 'private' }, from: { id: 12345, first_name: 'Test' } }
+    const ctx = new Context({ message }, api, { username: 'testbot' })
+    await chat.tg.middleware()(ctx, async () => {})
+  }
+  try {
+    await send('7')
+    await send('001234567890123456789')
+    assert.equal(inGame.length, 0)
+    assert.equal(replies.filter(text => text.includes('RUSTDESK_EXECUTABLE')).length, 2)
+    await send('/an312')
+    mc.waitingForCaptcha = true
+    await send('12345')
+    mc.waitingForCaptcha = false
+    await send('трапки')
+    await send('900000')
+    assert.deepEqual(prices, ['900000'])
+    assert.deepEqual(inGame, ['/an312', '12345'])
+    await send('99')
+    assert.equal(replies.filter(text => text.includes('RUSTDESK_EXECUTABLE')).length, 3)
+  } finally {
+    await chat.close()
   }
 })
 

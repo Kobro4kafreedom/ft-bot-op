@@ -13,7 +13,7 @@ const STATUS = [
 
 function parseId (value) {
   const text = String(value || '').trim()
-  if (/^\d{6,12}$/.test(text)) return text
+  if (/^\d+$/.test(text)) return text
   if (/^\d{3} \d{3} \d{3,4}$/.test(text)) return text.replaceAll(' ', '')
   return null
 }
@@ -108,14 +108,14 @@ function createRustDeskCheck (cfg) {
       // Only ask for approval. RustDesk must ignore any remembered password.
       child = spawn(executable, ['--connect', id, '--request-approval'], { stdio: 'ignore' })
       child.once('error', error => { launchError = error })
-      const targetTitle = new RegExp(`(?:^|[^0-9])${id.split('').join('\\s*')}(?:[^0-9]|$)`)
       const deadline = Date.now() + 25_000
       while (Date.now() < deadline) {
         if (launchError) throw launchError
         for (const windowId of await windows()) {
           if (before.has(windowId)) continue
           const title = await run('xdotool', ['getwindowname', windowId]).catch(() => null)
-          if (!title || !targetTitle.test(title.toString())) continue
+          const titleIds = title?.toString().match(/\d(?:[\d ]*\d)?/g) || []
+          if (!titleIds.some(value => value.replaceAll(' ', '') === id)) continue
           selected = windowId
           const screenshot = await run('import', ['-window', windowId, 'png:-']).catch(() => null)
           if (!screenshot) continue
