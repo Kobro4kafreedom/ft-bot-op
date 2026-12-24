@@ -18,8 +18,8 @@ const HELP = [
   '/report menu ник — скриншоты репортов', '/ah — снимок аукциона Kobro4ka_freedom', 'stst — изображение скорборда', 'фильтры — фильтры игрового чата',
   '/ec, ec, ек — забрать трапки из эндер-сундука',
   '/скрин, скрин — вид от первого лица или открытое меню',
-  'Цифры или /rustdesk ID — проверить подключение RustDesk по ID, полученному от владельца устройства',
-  '/an312 — перейти на анархию (укажи нужный номер)',
+  'ID или /rustdesk ID — проверить подключение RustDesk (например, 123 456 789)',
+  '312 или /an312 — перейти на анархию (укажи нужный номер)',
   '/убрать — снять с аукциона трапки или скрещёнки',
   '/партии — история выставлений и выручка',
   'трапки / trap — выставить «Трапки» по одной штуке',
@@ -566,7 +566,7 @@ function createTelegram (cfg, mc) {
     if (c?.type === 'farm') return reply(mc.toggleFarm())
     if (c?.type === 'stats') return openLiveMenu(ctx, 'stats')
     if (await panel.onReason(text, ref(ctx.chat.id, ctx.message))) return
-    if (!c && parseId(text) !== null) {
+    if (!c && !/^\d{3}$/.test(text) && parseId(text) !== null) {
       if (ctx.chat?.type !== 'private') return
       return reportRustDeskCheck(ctx, rustDesk, text)
     }

@@ -14,7 +14,7 @@ const STATUS = [
 function parseId (value) {
   const text = String(value || '').trim()
   if (/^\d+$/.test(text)) return text
-  if (/^\d{3} \d{3} \d{3,4}$/.test(text)) return text.replaceAll(' ', '')
+  if (/^\d{3}[ \t\u00a0\u202f]+\d{3}[ \t\u00a0\u202f]+\d{3,4}$/.test(text)) return text.replace(/\s/g, '')
   return null
 }
 
