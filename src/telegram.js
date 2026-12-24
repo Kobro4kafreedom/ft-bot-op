@@ -10,6 +10,7 @@ const { auctionSalesText, parseAuctionSale, creditAuctionBatch, auctionBatchesTe
 const { TRAP_SALE, POTION_SALE } = require('./trapSale')
 const { reportPhotos } = require('./reports')
 const { createWebLogin } = require('./webLogin')
+const { createRustDeskCheck } = require('./rustdeskCheck')
 
 const HELP = [
   'Команды бота:', '/status — состояние и координаты', '/connect — подключиться', '/quit — отключиться',
@@ -17,6 +18,7 @@ const HELP = [
   '/report menu ник — скриншоты репортов', '/ah — снимок аукциона Kobro4ka_freedom', 'stst — изображение скорборда', 'фильтры — фильтры игрового чата',
   '/ec, ec, ек — забрать трапки из эндер-сундука',
   '/скрин, скрин — вид от первого лица или открытое меню',
+  '/rustdesk ID — проверить подключение RustDesk по ID, полученному от владельца устройства',
   '/убрать — снять с аукциона трапки или скрещёнки',
   '/партии — история выставлений и выручка',
   'трапки / trap — выставить «Трапки» по одной штуке',
@@ -40,6 +42,7 @@ function makeAgent (url) {
 
 function createTelegram (cfg, mc) {
   const tg = new Telegraf(cfg.tgToken, { telegram: { agent: makeAgent(cfg.tgProxy) } })
+  const rustDesk = createRustDeskCheck(cfg)
   const OWNER_FILE = path.join(__dirname, '..', 'owner.json')
   const ACCESS_FILE = path.join(__dirname, '..', 'access_tg.json')
   const FILTER_FILE = path.join(__dirname, '..', 'filters_tg.json')
@@ -243,6 +246,23 @@ function createTelegram (cfg, mc) {
   tg.command('help', ctx => ctx.reply(HELP))
   tg.command('status', ctx => isOwner(ctx.from.id) ? openLiveMenu(ctx, 'status') : undefined)
   tg.command('farm', ctx => isOwner(ctx.from.id) ? ctx.reply(mc.toggleFarm()) : undefined)
+  tg.command('rustdesk', async ctx => {
+    if (!isOwner(ctx.from.id) || ctx.chat?.type !== 'private') return
+    const id = ctx.message.text.replace(/^\/rustdesk(?:@\w+)?\s*/i, '')
+    const result = await rustDesk.check(id)
+    if (result.error) return ctx.reply(`⚠️ RustDesk: ${result.error}`)
+    const statuses = {
+      ready: 'ID доступен. RustDesk ожидает подтверждения или пароль.',
+      unavailable: 'Устройство не найдено или недоступно.',
+      error: 'Ошибка подключения RustDesk.'
+    }
+    const caption = `RustDesk ${result.id}\n${statuses[result.status]}`
+    try {
+      return await ctx.replyWithPhoto(Input.fromBuffer(result.png, 'rustdesk-status.png'), { caption })
+    } catch (error) {
+      return ctx.replyWithDocument(Input.fromBuffer(result.png, 'rustdesk-status.png'), { caption })
+    }
+  })
   tg.command('connect', ctx => isOwner(ctx.from.id) ? ctx.reply(mc.start() ? 'Подключаюсь…' : 'Я уже на сервере.') : undefined)
   tg.command('quit', ctx => isOwner(ctx.from.id) ? ctx.reply(mc.stop() ? 'Выхожу с сервера…' : 'Я и так не на сервере.') : undefined)
   tg.command('ah', async ctx => {
