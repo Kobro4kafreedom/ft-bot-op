@@ -12,5 +12,5 @@ if [ ! -f "$rustdesk_config" ]; then
 fi
 
 # The graphical client, OCR and the bot all share one isolated X server.
-exec dbus-run-session -- xvfb-run -a -s '-screen 0 1280x720x24 -nolisten tcp' \
+exec dbus-run-session -- xvfb-run -a -s '-screen 0 1920x1080x24 -nolisten tcp' \
   sh -c 'openbox >/tmp/ft-bot-openbox.log 2>&1 & exec "$@"' sh "$@"

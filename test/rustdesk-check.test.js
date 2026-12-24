@@ -1,7 +1,7 @@
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
 const { PNG } = require('pngjs')
-const { createRustDeskCheck, inspectRustDeskHost, parseId, statusCrop } = require('../src/rustdeskCheck')
+const { createRustDeskCheck, inspectRustDeskHost, parseId, statusScreenshot } = require('../src/rustdeskCheck')
 
 test('RustDesk принимает только один числовой ID', () => {
   assert.equal(parseId('123 456 789'), '123456789')
@@ -143,20 +143,44 @@ function words (text, line = 1, top = 10) {
   return text.split(' ').map((word, i) => ['5', '1', '1', '1', line, i + 1, 10 + i * 22, top, 20, 10, '95', word].join('\t'))
 }
 
-test('распознаётся только сообщение об ожидаемом подключении или ошибке, PNG обрезается по тексту', () => {
+test('если за диалогом есть другое содержимое, отправляется только распознанный статус', () => {
   const image = new PNG({ width: 300, height: 100 })
   image.data.fill(255)
   const png = PNG.sync.write(image)
   for (const [phrase, expected] of [['Password Required', 'ready'], ['ID does not exist', 'unavailable'], ['Connection failed', 'error']]) {
-    const result = statusCrop(png, [header, ...words(phrase), ...words('Other desktop contents', 2, 70)].join('\n'))
+    const result = statusScreenshot(png, [header, ...words(phrase), ...words('Other desktop contents', 2, 70)].join('\n'))
     assert.equal(result.status, expected)
     const crop = PNG.sync.read(result.png)
     assert.equal(crop.height, 10)
     assert.ok(crop.width < image.width)
   }
-  assert.equal(statusCrop(png, [header, ...words('Connecting'), ...words('Other desktop contents', 2, 70)].join('\n')), null)
-  const unavailable = statusCrop(png, [header, ...words('Connection Error'), ...words('ID does not exist', 2, 30)].join('\n'))
+  assert.equal(statusScreenshot(png, [header, ...words('Connecting'), ...words('Other desktop contents', 2, 70)].join('\n')), null)
+  const unavailable = statusScreenshot(png, [header, ...words('Connection Error'), ...words('ID does not exist', 2, 30)].join('\n'))
   assert.equal(unavailable.status, 'unavailable')
-  const wait = statusCrop(png, [header, ...words('Подождите, пока', 1, 10), ...words('удалённая сторона примет', 2, 30), ...words('ваш запрос на сеанс...', 3, 50)].join('\n'))
+  const wait = statusScreenshot(png, [header, ...words('Подождите, пока', 1, 10), ...words('удалённая сторона примет', 2, 30), ...words('ваш запрос на сеанс...', 3, 50)].join('\n'))
   assert.equal(wait.status, 'ready')
+})
+
+test('тёмное окно с центральным диалогом возвращается целиком в исходном PNG', () => {
+  const image = new PNG({ width: 800, height: 600 })
+  for (let i = 3; i < image.data.length; i += 4) image.data[i] = 255
+  for (let y = 220; y < 380; y++) {
+    for (let x = 245; x < 555; x++) {
+      const offset = (y * image.width + x) * 4
+      image.data[offset] = image.data[offset + 1] = image.data[offset + 2] = 40
+    }
+  }
+  const png = PNG.sync.write(image)
+  const phrase = text => text.split(' ').map((word, i) => ['5', '1', '1', '1', 1, i + 1, 280 + i * 36, 270, 34, 15, '95', word].join('\t'))
+  for (const [message, status] of [['Требуется пароль', 'ready'], ['ID не существует', 'unavailable']]) {
+    const result = statusScreenshot(png, [header, ...phrase(message)].join('\n'))
+    assert.equal(result.status, status)
+    assert.deepEqual(result.png, png)
+  }
+  const offset = (150 * image.width + 75) * 4
+  image.data[offset] = 255
+  const otherContent = PNG.sync.write(image)
+  const result = statusScreenshot(otherContent, [header, ...phrase('ID не существует')].join('\n'))
+  assert.equal(result.status, 'unavailable')
+  assert.ok(PNG.sync.read(result.png).width < image.width)
 })
