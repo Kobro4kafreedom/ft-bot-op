@@ -1,0 +1,16 @@
+.git
+node_modules
+logs
+.env
+.env.*
+!.env.example
+owner.json
+access_tg.json
+filters_tg.json
+telegram_users.json
+farm_state.json
+auction_sales.json
+auction_prices.json
+*.json.tmp
+.web-profile
+bot-host.zip

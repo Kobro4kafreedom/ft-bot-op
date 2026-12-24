@@ -1,0 +1,6 @@
+# Network configuration from the public FunRustDesk installer.
+[options]
+custom-rendezvous-server = 'rust.funtime.network'
+relay-server = 'rust.funtime.network'
+api-server = 'https://rust.funtime.network'
+key = 'XqVr4NcaZHovdbVITxcxexuqfLGv9IkNopevLCJhXHc='
