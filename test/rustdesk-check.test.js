@@ -1,7 +1,7 @@
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
 const { PNG } = require('pngjs')
-const { createRustDeskCheck, parseId, statusCrop } = require('../src/rustdeskCheck')
+const { createRustDeskCheck, inspectRustDeskHost, parseId, statusCrop } = require('../src/rustdeskCheck')
 
 test('RustDesk принимает только один числовой ID', () => {
   assert.equal(parseId('123 456 789'), '123456789')
@@ -65,7 +65,7 @@ test('Telegram направляет цифры в RustDesk, сохраняя в�
   const prices = []
   mc.handleText = text => { inGame.push(text); return 'Minecraft' }
   mc.sellTraps = async price => { prices.push(price); return { error: 'Test' } }
-  const chat = createTelegram({ ownerId: '12345', tgToken: 'test' }, mc)
+  const chat = createTelegram({ ownerId: '12345', tgToken: 'test', rustDeskExecutable: 'no-rustdesk-client-for-this-test' }, mc)
   const replies = []
   const api = {
     sendMessage: async (_id, text) => { replies.push(text); return { message_id: replies.length } },
@@ -83,12 +83,12 @@ test('Telegram направляет цифры в RustDesk, сохраняя в�
     await send('7')
     await send('001234567890123456789')
     assert.equal(inGame.length, 0)
-    assert.equal(replies.filter(text => text.includes('RUSTDESK_EXECUTABLE')).length, 2)
+    assert.equal(replies.filter(text => text.includes('Проверка недоступна на хосте')).length, 2)
     await send('312')
     await send('/an312')
     await send('123 456 789')
     await send('1 234 567 890')
-    assert.equal(replies.filter(text => text.includes('RUSTDESK_EXECUTABLE')).length, 4)
+    assert.equal(replies.filter(text => text.includes('Проверка недоступна на хосте')).length, 4)
     assert.ok(replies.some(text => text.includes('RustDesk 123456789')))
     assert.ok(replies.some(text => text.includes('RustDesk 1234567890')))
     mc.waitingForCaptcha = true
@@ -99,16 +99,36 @@ test('Telegram направляет цифры в RustDesk, сохраняя в�
     assert.deepEqual(prices, ['900000'])
     assert.deepEqual(inGame, ['312', '/an312', '12345'])
     await send('99')
-    assert.equal(replies.filter(text => text.includes('RUSTDESK_EXECUTABLE')).length, 5)
+    assert.equal(replies.filter(text => text.includes('Проверка недоступна на хосте')).length, 5)
   } finally {
     await chat.close()
   }
 })
 
 test('проверка без готового клиента возвращает явное сообщение', async () => {
-  const checker = createRustDeskCheck({})
-  assert.match((await checker.check('123456789')).error, /не настроена/)
+  const checker = createRustDeskCheck({ rustDeskExecutable: 'no-rustdesk-client-for-this-test' })
+  const result = await checker.check('123456789')
+  assert.match(result.error, /Клиент по пути RUSTDESK_EXECUTABLE не найден/)
+  assert.match(await checker.status(), /Клиент по пути RUSTDESK_EXECUTABLE не найден/)
   assert.match((await checker.check('abc')).error, /числовой ID/)
+})
+
+test('клиент и утилиты обнаруживаются в PATH без RUSTDESK_EXECUTABLE', t => {
+  const fs = require('node:fs')
+  const os = require('node:os')
+  const path = require('node:path')
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'rustdesk-check-'))
+  const binaries = ['rustdesk', 'xdotool', 'import', 'tesseract']
+  t.after(() => {
+    for (const binary of binaries) fs.unlinkSync(path.join(directory, binary))
+    fs.rmdirSync(directory)
+  })
+  for (const binary of binaries) fs.writeFileSync(path.join(directory, binary), '', { mode: 0o700 })
+  const host = inspectRustDeskHost({}, { PATH: directory, DISPLAY: ':1' }, 'linux')
+  assert.equal(host.executable, path.join(directory, 'rustdesk'))
+  assert.deepEqual(host.problems, [])
+  const headless = inspectRustDeskHost({}, { PATH: directory }, 'linux')
+  assert.match(headless.problems.join('\n'), /DISPLAY/)
 })
 
 const header = 'level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext'

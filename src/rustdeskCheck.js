@@ -1,4 +1,6 @@
 const { execFile, spawn } = require('node:child_process')
+const fs = require('node:fs')
+const path = require('node:path')
 const { setTimeout: sleep } = require('node:timers/promises')
 const { PNG } = require('pngjs')
 
@@ -73,16 +75,62 @@ function run (program, args, input) {
   })
 }
 
+function findExecutable (command, env = process.env) {
+  const candidates = /[\\/]/.test(command)
+    ? [command]
+    : String(env.PATH || '').split(path.delimiter).filter(Boolean).map(dir => path.join(dir, command))
+  for (const candidate of candidates) {
+    try {
+      if (!fs.statSync(candidate).isFile()) continue
+      fs.accessSync(candidate, fs.constants.X_OK)
+      return candidate
+    } catch (_) {}
+  }
+  return null
+}
+
+function inspectRustDeskHost (cfg, env = process.env, platform = process.platform) {
+  const configured = String(cfg.rustDeskExecutable || '').trim()
+  const executable = configured
+    ? findExecutable(configured, env)
+    : findExecutable('rustdesk', env) || findExecutable('/usr/bin/rustdesk', env) || findExecutable('/opt/rustdesk/rustdesk', env)
+  const problems = []
+  if (platform !== 'linux') problems.push(`ОС хоста: ${platform}. Проверка рассчитана на Linux/X11.`)
+  else if (!env.DISPLAY) problems.push('На хосте не задан DISPLAY. Нужен доступ к графическому сеансу X11.')
+  if (!executable) problems.push(configured ? 'Клиент по пути RUSTDESK_EXECUTABLE не найден.' : 'RustDesk не найден на хосте. Установи клиент или укажи RUSTDESK_EXECUTABLE.')
+  const xdotool = findExecutable('xdotool', env)
+  const capture = findExecutable('import', env)
+  const ocr = findExecutable('tesseract', env)
+  const missing = [['xdotool', xdotool], ['ImageMagick (import)', capture], ['Tesseract', ocr]].filter(([, binary]) => !binary).map(([name]) => name)
+  if (platform === 'linux' && missing.length) problems.push(`Отсутствуют утилиты: ${missing.join(', ')}.`)
+  return { executable, xdotool, capture, ocr, problems }
+}
+
+async function desktopProblem (host, languages) {
+  try {
+    await run(host.xdotool, ['getdisplaygeometry'])
+  } catch (_) {
+    return 'Графический сеанс X11 недоступен процессу бота. Проверь DISPLAY и права на этот сеанс.'
+  }
+  try {
+    const available = (await run(host.ocr, ['--list-langs'])).toString().split(/\s+/)
+    const missing = languages.split('+').filter(lang => !available.includes(lang))
+    if (missing.length) return `Не установлены языки Tesseract: ${missing.join(', ')}.`
+  } catch (_) {
+    return 'Tesseract найден, но не запускается.'
+  }
+  return null
+}
+
 function createRustDeskCheck (cfg) {
   let busy = false
   let lastCheckAt = 0
-  const executable = cfg.rustDeskExecutable
   const windowClass = cfg.rustDeskWindowClass || 'rustdesk'
   const languages = cfg.rustDeskOcrLanguages || 'eng+rus'
 
-  async function windows () {
+  async function windows (xdotool) {
     try {
-      const found = await run('xdotool', ['search', '--onlyvisible', '--class', windowClass])
+      const found = await run(xdotool, ['search', '--onlyvisible', '--class', windowClass])
       return found.toString().trim().split(/\s+/).filter(value => /^\d+$/.test(value))
     } catch (error) {
       if (error.code === 1) return []
@@ -93,8 +141,8 @@ function createRustDeskCheck (cfg) {
   async function check (value) {
     const id = parseId(value)
     if (!id) return { error: 'Укажи один числовой ID RustDesk.' }
-    if (!executable) return { error: 'Проверка RustDesk не настроена на хосте (RUSTDESK_EXECUTABLE).' }
-    if (process.platform !== 'linux' || !process.env.DISPLAY) return { error: 'Для проверки нужен графический Linux/X11-сеанс на хосте.' }
+    const host = inspectRustDeskHost(cfg)
+    if (host.problems.length) return { error: `Проверка недоступна на хосте.\n${host.problems.join('\n')}` }
     if (busy) return { error: 'Предыдущая проверка ещё выполняется.' }
     if (Date.now() - lastCheckAt < 15_000) return { error: 'Подожди 15 секунд перед следующей проверкой.' }
     busy = true
@@ -103,23 +151,24 @@ function createRustDeskCheck (cfg) {
     let selected
     let launchError
     try {
-      await run('xdotool', ['getdisplaygeometry'])
-      const before = new Set(await windows())
+      const problem = await desktopProblem(host, languages)
+      if (problem) return { error: problem }
+      const before = new Set(await windows(host.xdotool))
       // Only ask for approval. RustDesk must ignore any remembered password.
-      child = spawn(executable, ['--connect', id, '--request-approval'], { stdio: 'ignore' })
+      child = spawn(host.executable, ['--connect', id, '--request-approval'], { stdio: 'ignore' })
       child.once('error', error => { launchError = error })
       const deadline = Date.now() + 25_000
       while (Date.now() < deadline) {
         if (launchError) throw launchError
-        for (const windowId of await windows()) {
+        for (const windowId of await windows(host.xdotool)) {
           if (before.has(windowId)) continue
-          const title = await run('xdotool', ['getwindowname', windowId]).catch(() => null)
+          const title = await run(host.xdotool, ['getwindowname', windowId]).catch(() => null)
           const titleIds = title?.toString().match(/\d(?:[\d \t\u00a0\u202f]*\d)?/g) || []
           if (!titleIds.some(value => parseId(value) === id)) continue
           selected = windowId
-          const screenshot = await run('import', ['-window', windowId, 'png:-']).catch(() => null)
+          const screenshot = await run(host.capture, ['-window', windowId, 'png:-']).catch(() => null)
           if (!screenshot) continue
-          const tsv = await run('tesseract', ['stdin', 'stdout', '-l', languages, 'tsv'], screenshot)
+          const tsv = await run(host.ocr, ['stdin', 'stdout', '-l', languages, 'tsv'], screenshot)
           const result = statusCrop(screenshot, tsv.toString())
           if (result) return { id, ...result }
         }
@@ -130,13 +179,22 @@ function createRustDeskCheck (cfg) {
       console.error('[rustdesk] ошибка проверки:', error.code || error.name)
       return { error: 'Не удалось проверить подключение. Проверь клиент RustDesk, X11, xdotool, ImageMagick и Tesseract на хосте.' }
     } finally {
-      if (selected) await run('xdotool', ['windowclose', selected]).catch(() => {})
+      if (selected) await run(host.xdotool, ['windowclose', selected]).catch(() => {})
       if (child && child.exitCode === null && !child.killed) child.kill()
       busy = false
     }
   }
 
-  return { check }
+  const status = async () => {
+    const host = inspectRustDeskHost(cfg)
+    const problems = host.problems
+    if (!problems.length) {
+      const problem = await desktopProblem(host, languages)
+      if (problem) problems.push(problem)
+    }
+    return problems.length ? `⚠️ RustDesk: проверка недоступна.\n${problems.join('\n')}` : '✅ Клиент RustDesk и графический сеанс доступны. Можно проверить ID.'
+  }
+  return { check, status }
 }
 
-module.exports = { createRustDeskCheck, parseId, statusCrop }
+module.exports = { createRustDeskCheck, inspectRustDeskHost, parseId, statusCrop }

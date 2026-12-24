@@ -19,6 +19,7 @@ const HELP = [
   '/ec, ec, ек — забрать трапки из эндер-сундука',
   '/скрин, скрин — вид от первого лица или открытое меню',
   'ID или /rustdesk ID — проверить подключение RustDesk (например, 123 456 789)',
+  '/rustdesk_status — проверить готовность хоста к работе с RustDesk',
   '312 или /an312 — перейти на анархию (укажи нужный номер)',
   '/убрать — снять с аукциона трапки или скрещёнки',
   '/партии — история выставлений и выручка',
@@ -296,6 +297,10 @@ function createTelegram (cfg, mc) {
     if (!isOwner(ctx.from.id) || ctx.chat?.type !== 'private') return
     const id = ctx.message.text.replace(/^\/rustdesk(?:@\w+)?\s*/i, '')
     return reportRustDeskCheck(ctx, rustDesk, id)
+  })
+  tg.command('rustdesk_status', async ctx => {
+    if (!isOwner(ctx.from.id) || ctx.chat?.type !== 'private') return
+    return ctx.reply(await rustDesk.status())
   })
   tg.command('connect', ctx => isOwner(ctx.from.id) ? ctx.reply(mc.start() ? 'Подключаюсь…' : 'Я уже на сервере.') : undefined)
   tg.command('quit', ctx => isOwner(ctx.from.id) ? ctx.reply(mc.stop() ? 'Выхожу с сервера…' : 'Я и так не на сервере.') : undefined)
