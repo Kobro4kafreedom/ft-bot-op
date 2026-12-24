@@ -14,7 +14,7 @@ const STATUS = [
 function parseId (value) {
   const text = String(value || '').trim()
   if (/^\d+$/.test(text)) return text
-  if (/^\d{3}[ \t\u00a0\u202f]+\d{3}[ \t\u00a0\u202f]+\d{3,4}$/.test(text)) return text.replace(/\s/g, '')
+  if (/^\d{1,3}(?:[ \t\u00a0\u202f]+\d{3})+$/.test(text) || /^\d{3}[ \t\u00a0\u202f]+\d{3}[ \t\u00a0\u202f]+\d{4}$/.test(text)) return text.replace(/\s/g, '')
   return null
 }
 
@@ -114,8 +114,8 @@ function createRustDeskCheck (cfg) {
         for (const windowId of await windows()) {
           if (before.has(windowId)) continue
           const title = await run('xdotool', ['getwindowname', windowId]).catch(() => null)
-          const titleIds = title?.toString().match(/\d(?:[\d ]*\d)?/g) || []
-          if (!titleIds.some(value => value.replaceAll(' ', '') === id)) continue
+          const titleIds = title?.toString().match(/\d(?:[\d \t\u00a0\u202f]*\d)?/g) || []
+          if (!titleIds.some(value => parseId(value) === id)) continue
           selected = windowId
           const screenshot = await run('import', ['-window', windowId, 'png:-']).catch(() => null)
           if (!screenshot) continue

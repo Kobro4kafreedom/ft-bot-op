@@ -7,6 +7,8 @@ test('RustDesk принимает только один числовой ID', ()
   assert.equal(parseId('123 456 789'), '123456789')
   assert.equal(parseId('123  456\u00a0789'), '123456789')
   assert.equal(parseId('123456789'), '123456789')
+  assert.equal(parseId('1 234 567 890'), '1234567890')
+  assert.equal(parseId('12\u00a0345\u202f678'), '12345678')
   assert.equal(parseId('1234567890'), '1234567890')
   assert.equal(parseId('7'), '7')
   assert.equal(parseId('001234567890123456789'), '001234567890123456789')
@@ -85,8 +87,10 @@ test('Telegram направляет цифры в RustDesk, сохраняя в�
     await send('312')
     await send('/an312')
     await send('123 456 789')
-    assert.equal(replies.filter(text => text.includes('RUSTDESK_EXECUTABLE')).length, 3)
+    await send('1 234 567 890')
+    assert.equal(replies.filter(text => text.includes('RUSTDESK_EXECUTABLE')).length, 4)
     assert.ok(replies.some(text => text.includes('RustDesk 123456789')))
+    assert.ok(replies.some(text => text.includes('RustDesk 1234567890')))
     mc.waitingForCaptcha = true
     await send('12345')
     mc.waitingForCaptcha = false
@@ -95,7 +99,7 @@ test('Telegram направляет цифры в RustDesk, сохраняя в�
     assert.deepEqual(prices, ['900000'])
     assert.deepEqual(inGame, ['312', '/an312', '12345'])
     await send('99')
-    assert.equal(replies.filter(text => text.includes('RUSTDESK_EXECUTABLE')).length, 4)
+    assert.equal(replies.filter(text => text.includes('RUSTDESK_EXECUTABLE')).length, 5)
   } finally {
     await chat.close()
   }
