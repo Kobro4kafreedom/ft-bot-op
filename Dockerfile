@@ -28,6 +28,9 @@ COPY --chown=node:node package.json package-lock.json ./
 RUN npm ci --omit=dev --no-audit --no-fund
 COPY --chown=node:node . .
 
+# BotHost mounts the state directory from its root-owned container volume.
+# Keep the runtime UID used by the existing BotHost deployment.
+USER root
 ENV RUSTDESK_EXECUTABLE=/usr/bin/rustdesk \
     LIBGL_ALWAYS_SOFTWARE=1
 ENTRYPOINT ["/usr/bin/tini", "-g", "--", "/usr/local/bin/start-ft-bot"]

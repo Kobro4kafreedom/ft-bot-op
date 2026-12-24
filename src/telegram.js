@@ -211,7 +211,9 @@ function createTelegram (cfg, mc) {
     knownUsers[id] = { id, username, firstName: ctx.from.first_name || '' }
     const helperRecord = helperOf(id)
     if (helperRecord) { helperRecord.username = username; helperRecord.name = username ? `@${username}` : (ctx.from.first_name || id) }
-    saveUsers()
+    try { saveUsers() } catch (error) {
+      console.error('[tg] не удалось сохранить список пользователей:', error.message)
+    }
     if (!owner) {
       if (!ownerUsername || String(ctx.from.username || '').toLowerCase() !== ownerUsername) return
       owner = id

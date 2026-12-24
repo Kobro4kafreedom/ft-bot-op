@@ -54,8 +54,10 @@ test('Telegram направляет цифры в RustDesk, сохраняя в�
   const { createTelegram } = require('../src/telegram')
   const writes = fs.writeFileSync
   const renames = fs.renameSync
+  let denyUserSave = false
   t.mock.method(fs, 'writeFileSync', (file, ...args) => {
     if (!String(file).endsWith('telegram_users.json.tmp')) return writes(file, ...args)
+    if (denyUserSave) throw Object.assign(new Error('permission denied'), { code: 'EACCES' })
   })
   t.mock.method(fs, 'renameSync', (file, ...args) => {
     if (!String(file).endsWith('telegram_users.json.tmp')) return renames(file, ...args)
@@ -63,8 +65,10 @@ test('Telegram направляет цифры в RustDesk, сохраняя в�
   const mc = new EventEmitter()
   const inGame = []
   const prices = []
+  let stops = 0
   mc.handleText = text => { inGame.push(text); return 'Minecraft' }
   mc.sellTraps = async price => { prices.push(price); return { error: 'Test' } }
+  mc.stop = () => { stops++; return true }
   const chat = createTelegram({ ownerId: '12345', tgToken: 'test', rustDeskExecutable: 'no-rustdesk-client-for-this-test' }, mc)
   const replies = []
   const api = {
@@ -100,6 +104,9 @@ test('Telegram направляет цифры в RustDesk, сохраняя в�
     assert.deepEqual(inGame, ['312', '/an312', '12345'])
     await send('99')
     assert.equal(replies.filter(text => text.includes('Проверка недоступна на хосте')).length, 5)
+    denyUserSave = true
+    await send('кик')
+    assert.equal(stops, 1, 'ошибка записи списка пользователей не должна блокировать команду кик')
   } finally {
     await chat.close()
   }
