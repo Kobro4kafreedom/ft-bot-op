@@ -1,5 +1,6 @@
 const { execFile, spawn } = require('node:child_process')
 const fs = require('node:fs')
+const os = require('node:os')
 const path = require('node:path')
 const { setTimeout: sleep } = require('node:timers/promises')
 const { PNG } = require('pngjs')
@@ -20,6 +21,40 @@ function parseId (value) {
   if (/^\d+$/.test(text)) return text
   if (/^\d{1,3}(?:[ \t\u00a0\u202f]+\d{3})+$/.test(text) || /^\d{3}[ \t\u00a0\u202f]+\d{3}[ \t\u00a0\u202f]+\d{4}$/.test(text)) return text.replace(/\s/g, '')
   return null
+}
+
+// RustDesk's session tab prefers the peer's saved alias over its numeric ID.
+// Set the alias in the bot's local client config before opening the window.
+function setRustDeskTabId (id, configHome = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config')) {
+  if (!/^\d+$/.test(id)) throw new Error('Invalid RustDesk ID')
+  const directory = path.join(configHome, 'rustdesk', 'peers')
+  const file = path.join(directory, `${id}.toml`)
+  let original = ''
+  try {
+    original = fs.readFileSync(file, 'utf8')
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error
+  }
+  const newline = original.includes('\r\n') ? '\r\n' : '\n'
+  const lines = original.split(/\r?\n/)
+  const section = lines.findIndex(line => /^[ \t]*\[options\][ \t]*(?:#.*)?$/.test(line))
+  const alias = `alias = "${id}"`
+  if (section === -1) {
+    if (lines.at(-1) !== '') lines.push('')
+    lines.push('[options]', alias, '')
+  } else {
+    let end = section + 1
+    while (end < lines.length && !/^[ \t]*\[/.test(lines[end])) end++
+    const index = lines.findIndex((line, i) => i > section && i < end && /^[ \t]*(?:alias|"alias"|'alias')[ \t]*=/.test(line))
+    if (index === -1) lines.splice(section + 1, 0, alias)
+    else lines[index] = alias
+  }
+  const contents = lines.join(newline)
+  if (contents === original) return
+  fs.mkdirSync(directory, { recursive: true, mode: 0o700 })
+  const temporary = `${file}.bot-${process.pid}.tmp`
+  fs.writeFileSync(temporary, contents, { mode: 0o600 })
+  fs.renameSync(temporary, file)
 }
 
 // Match the pre-authentication dialog and keep the original frame from the
@@ -180,6 +215,7 @@ function createRustDeskCheck (cfg) {
         desktopReady = true
       }
       const before = new Set(await windows(host.xdotool))
+      setRustDeskTabId(id)
       // Only ask for approval. RustDesk must ignore any remembered password.
       child = spawn(host.executable, ['--connect', id, '--request-approval'], { stdio: 'ignore' })
       child.once('error', error => { launchError = error })
@@ -233,4 +269,4 @@ function createRustDeskCheck (cfg) {
   return { check, status }
 }
 
-module.exports = { createRustDeskCheck, inspectRustDeskHost, parseId, statusScreenshot }
+module.exports = { createRustDeskCheck, inspectRustDeskHost, parseId, statusScreenshot, setRustDeskTabId }

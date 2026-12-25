@@ -1,7 +1,7 @@
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
 const { PNG } = require('pngjs')
-const { createRustDeskCheck, inspectRustDeskHost, parseId, statusScreenshot } = require('../src/rustdeskCheck')
+const { createRustDeskCheck, inspectRustDeskHost, parseId, statusScreenshot, setRustDeskTabId } = require('../src/rustdeskCheck')
 
 test('RustDesk принимает только один числовой ID', () => {
   assert.equal(parseId('123 456 789'), '123456789')
@@ -15,6 +15,30 @@ test('RustDesk принимает только один числовой ID', ()
   for (const value of ['123456789 987654321', '123456789; id', '10.0.0.1', '--password', '']) {
     assert.equal(parseId(value), null)
   }
+})
+
+test('в настройках вкладки RustDesk сохраняется полный ID с сохранением остальных параметров', t => {
+  const fs = require('node:fs')
+  const os = require('node:os')
+  const path = require('node:path')
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'rustdesk-tab-'))
+  const id = '1234567890'
+  const file = path.join(directory, 'rustdesk', 'peers', `${id}.toml`)
+  t.after(() => {
+    fs.unlinkSync(file)
+    fs.rmdirSync(path.dirname(file))
+    fs.rmdirSync(path.join(directory, 'rustdesk'))
+    fs.rmdirSync(directory)
+  })
+  setRustDeskTabId(id, directory)
+  assert.match(fs.readFileSync(file, 'utf8'), /\[options\]\nalias = "1234567890"/)
+  const original = 'view_style = "original"\r\n\r\n[options]\r\nalias = "490"\r\nquality = "balanced"\r\n\r\n[info]\r\nhostname = "example"\r\n'
+  fs.writeFileSync(file, original)
+  setRustDeskTabId(id, directory)
+  assert.equal(fs.readFileSync(file, 'utf8'), original.replace('alias = "490"', 'alias = "1234567890"'))
+  setRustDeskTabId(id, directory)
+  assert.equal(fs.readFileSync(file, 'utf8'), original.replace('alias = "490"', 'alias = "1234567890"'))
+  assert.throws(() => setRustDeskTabId('../invalid', directory), /Invalid RustDesk ID/)
 })
 
 test('сообщение проверки меняется во время работы и удаляется после снимка', async t => {
