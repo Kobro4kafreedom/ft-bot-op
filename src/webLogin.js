@@ -1,4 +1,5 @@
 const path = require('node:path')
+const { DEFAULT_STATE_PATH, hasAuthState, saveAuthState } = require('./webAuthState')
 
 const FUNID_ORIGIN = 'https://id.funtime.su'
 const SITES = {
@@ -46,6 +47,21 @@ async function openBrowser (cfg) {
     if (!context) throw new Error('В удалённом браузере нет доступного профиля.')
     return { context, close: async () => {} }
   }
+  const statePath = cfg.webAuthStatePath || DEFAULT_STATE_PATH
+  if (hasAuthState(statePath)) {
+    const browser = await chromium.launch({
+      headless: true,
+      chromiumSandbox: process.platform !== 'linux' || process.getuid() !== 0,
+      ...(cfg.chromePath ? { executablePath: cfg.chromePath } : { channel: 'chrome' })
+    })
+    try {
+      const context = await browser.newContext({ storageState: statePath })
+      return { context, imported: true, statePath, close: () => browser.close() }
+    } catch (error) {
+      await browser.close()
+      throw error
+    }
+  }
   if (process.platform === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) {
     throw new Error('В этом окружении нет рабочего стола для Chrome.')
   }
@@ -76,29 +92,48 @@ function createWebLogin (cfg) {
     return browserTask
   }
 
-  async function openSite (name) {
+  async function openSite (name, checkOnly = false) {
     const site = SITES[name]
     if (!site) throw new Error('Неизвестный сайт.')
-    const { context } = await getBrowser()
+    const { context, imported, statePath } = await getBrowser()
     let session = sessions.get(name)
     if (!session || session.page.isClosed()) {
       const page = await context.newPage()
-      session = { page, signedIn: false, visitedFunId: false }
+      session = { page, imported, signedIn: false, visitedFunId: false }
       sessions.set(name, session)
       page.on('framenavigated', frame => {
         if (frame === page.mainFrame() && originOf(frame.url()) === FUNID_ORIGIN) session.visitedFunId = true
       })
-      if (name === 'tink') page.on('response', response => {
+      if (name === 'tink') page.on('response', async response => {
         const url = new URL(response.url())
         if (url.origin === site.origin && url.pathname === '/auth/me') {
-          if (response.status() === 401 || response.status() === 403) session.signedIn = false
-          if (response.ok() && response.headers()['content-type']?.includes('application/json')) session.signedIn = true
+          if (response.status() === 401 || response.status() === 403) {
+            session.signedIn = false
+            session.authRejected = true
+          }
+          if (response.ok() && response.headers()['content-type']?.includes('application/json')) {
+            const body = await response.json().catch(() => null)
+            session.signedIn = Boolean(body?.user)
+            session.authRejected = !session.signedIn
+          }
         }
       })
     }
     const { page } = session
     await page.bringToFront()
-    if (page.url() === 'about:blank') await page.goto(site.origin, { waitUntil: 'domcontentloaded', timeout: 18000 })
+    if (page.url() === 'about:blank' || checkOnly) {
+      session.signedIn = false
+      session.authRejected = false
+      const response = await page.goto(site.origin, { waitUntil: 'domcontentloaded', timeout: 18000 })
+      session.pageStatus = response?.status()
+    }
+
+    if (imported || checkOnly) {
+      // Allow the site's own identity request and rendered login controls to settle.
+      await page.waitForLoadState('networkidle', { timeout: 3500 }).catch(() => {})
+      if (imported && session.signedIn) await saveAuthState(context, statePath)
+      return `${site.label}: ${await describe(site, session)}`
+    }
 
     let openedLogin = false
     if (originOf(page.url()) === site.origin && !session.signedIn) {
@@ -122,11 +157,12 @@ function createWebLogin (cfg) {
     if (!session || session.page.isClosed()) return 'вкладка ещё не открыта.'
     const { page } = session
     const origin = originOf(page.url())
-    if (origin === FUNID_ORIGIN) return 'ожидается подтверждение в браузере FunID.'
+    if (origin === FUNID_ORIGIN) return session.imported ? 'сессия требует повторного входа через FunID.' : 'ожидается подтверждение в браузере FunID.'
     if (origin !== site.origin) return 'сайт ещё не вернулся на ожидаемый адрес.'
+    if (session.pageStatus >= 400) return `сайт ответил HTTP ${session.pageStatus}.`
     if (session.signedIn) return 'вход подтверждён.'
-    if (await page.getByText(site.login, { exact: true }).isVisible()) return 'сайт ждёт входа через FunID.'
-    if (session.visitedFunId) return 'сайт открыт после FunID. Доступ к панели можно проверить в браузере.'
+    if (session.authRejected || await page.getByText(site.login, { exact: true }).isVisible()) return session.imported ? 'сессия требует повторного входа через FunID.' : 'сайт ждёт входа через FunID.'
+    if (session.visitedFunId || hasAuthState(cfg.webAuthStatePath || DEFAULT_STATE_PATH)) return 'страница открыта. Подтверждение авторизации через API пока не получено.'
     return 'сайт открыт. Состояние входа пока неизвестно.'
   }
 
@@ -139,6 +175,13 @@ function createWebLogin (cfg) {
       const sites = name ? [[name, SITES[name]]] : Object.entries(SITES)
       return Promise.all(sites.map(async ([key, site]) => `${site.label}: ${await describe(site, sessions.get(key))}`))
     },
+    async check () {
+      if (!hasAuthState(cfg.webAuthStatePath || DEFAULT_STATE_PATH) && !cfg.cdpUrl) return this.status()
+      const results = await Promise.all(Object.keys(SITES).map(async name => {
+        try { return await openSite(name, true) } catch (error) { return `${SITES[name].label}: проверка недоступна (${error.name}).` }
+      }))
+      return results
+    },
     async close () {
       const browser = await browserTask?.catch(() => null)
       if (browser) await browser.close()
@@ -146,4 +189,4 @@ function createWebLogin (cfg) {
   }
 }
 
-module.exports = { createWebLogin, prefillFunId }
+module.exports = { createWebLogin, prefillFunId, SITES }

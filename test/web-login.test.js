@@ -1,6 +1,26 @@
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
 
+test('файл сессий включает только данные Dash, Tink и FunID', async t => {
+  const fs = require('node:fs')
+  const os = require('node:os')
+  const path = require('node:path')
+  const { saveAuthState } = require('../src/webAuthState')
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'ft-web-auth-'))
+  const filename = path.join(directory, 'web-auth.json')
+  t.after(() => {
+    fs.unlinkSync(filename)
+    fs.rmdirSync(directory)
+  })
+  const goodCookie = { domain: '.funtime.su', name: 'test', value: 'sample' }
+  const goodOrigin = { origin: 'https://tink.work', localStorage: [{ name: 'test', value: 'sample' }] }
+  await saveAuthState({ storageState: async options => {
+    assert.equal(options.indexedDB, true)
+    return { cookies: [goodCookie, { domain: '.example.test', name: 'bad' }], origins: [goodOrigin, { origin: 'https://id.funtime.su.example.test', localStorage: [] }] }
+  } }, filename)
+  assert.deepEqual(JSON.parse(fs.readFileSync(filename, 'utf8')), { cookies: [goodCookie], origins: [goodOrigin] })
+})
+
 test('данные можно подставлять только в настоящую форму FunID', async () => {
   const { prefillFunId } = require('../src/webLogin')
   const username = 'TestUsername'

@@ -13,4 +13,5 @@ auction_sales.json
 auction_prices.json
 *.json.tmp
 .web-profile
+web-auth.json
 bot-host.zip

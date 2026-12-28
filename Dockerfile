@@ -5,7 +5,7 @@ WORKDIR /app
 # The published amd64 RustDesk client and a private virtual X11 display.
 RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-       ca-certificates curl dbus-x11 fonts-dejavu-core imagemagick \
+       ca-certificates chromium curl dbus-x11 fonts-dejavu-core imagemagick \
        libayatana-appindicator3-1 libdrm2 libegl1 libgl1 libgl1-mesa-dri libgles2 \
        openbox tesseract-ocr tesseract-ocr-eng tesseract-ocr-rus \
        tini xauth xdotool xvfb \
@@ -32,6 +32,7 @@ COPY --chown=node:node . .
 # Keep the runtime UID used by the existing BotHost deployment.
 USER root
 ENV RUSTDESK_EXECUTABLE=/usr/bin/rustdesk \
+    WEB_CHROME_PATH=/usr/bin/chromium \
     LIBGL_ALWAYS_SOFTWARE=1
 ENTRYPOINT ["/usr/bin/tini", "-g", "--", "/usr/local/bin/start-ft-bot"]
 CMD ["node", "index.js"]

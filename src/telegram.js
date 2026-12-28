@@ -524,6 +524,7 @@ function createTelegram (cfg, mc) {
       let result
       try {
         if (isOwner(id) && key !== 'web_status') result = await webLogin.start(key)
+        else if (isOwner(id)) result = (await webLogin.check()).join('\n')
         else {
           result = (await webLogin.status(key === 'web_status' ? undefined : key)).join('\n')
           if (!isOwner(id)) result += '\nВход через FunID подтверждает владелец.'

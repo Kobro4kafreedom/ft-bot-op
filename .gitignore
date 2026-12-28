@@ -6,6 +6,8 @@ access_tg.json.tmp
 filters_tg.json
 filters_tg.json.tmp
 .web-profile/
+web-auth.json
+web-auth.json.tmp
 telegram_users.json
 telegram_users.json.tmp
 farm_state.json

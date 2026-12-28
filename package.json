@@ -5,6 +5,7 @@
   "main": "index.js",
   "scripts": {
     "start": "node index.js",
+    "web:login": "node web-login.js",
     "test": "node --test --test-timeout=9000"
   },
   "engines": {
