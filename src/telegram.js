@@ -10,6 +10,7 @@ const { auctionSalesText, parseAuctionSale, creditAuctionBatch, auctionBatchesTe
 const { TRAP_SALE, POTION_SALE } = require('./trapSale')
 const { reportPhotos } = require('./reports')
 const { createWebLogin } = require('./webLogin')
+const { createWebLoginPortal } = require('./webLoginPortal')
 const { createRustDeskCheck, parseId } = require('./rustdeskCheck')
 
 const HELP = [
@@ -164,6 +165,7 @@ function createTelegram (cfg, mc) {
   }
   const send = (text, extra) => deliver(id => tg.telegram.sendMessage(id, text, extra))
   const webLogin = createWebLogin(cfg)
+  const webLoginPortal = createWebLoginPortal(cfg, webLogin, id => owner !== null && isOwner(id), send)
   const panels = new Map()
   const ref = (chat, message) => ({ chat: String(chat), id: message.message_id, cmid: message.message_id, peer: String(chat) })
   const keyboard = buttons => {
@@ -523,7 +525,12 @@ function createTelegram (cfg, mc) {
       const key = text.slice(1).toLowerCase()
       let result
       try {
-        if (isOwner(id) && key !== 'web_status') result = await webLogin.start(key)
+        if (isOwner(id) && key !== 'web_status') {
+          const url = webLoginPortal.url(key)
+          if (!url) return reply('Для входа внутри Telegram включи HTTPS-домен в настройках Bothost (вкладка «Домен»).')
+          if (ctx.chat.type !== 'private') return reply('Открой личный диалог с ботом для авторизации.')
+          return ctx.reply(`Вход в ${key === 'dash' ? 'Dash' : 'Tink'}. Открой окно, войди через FunID и сохрани сессию.`, Markup.inlineKeyboard([Markup.button.webApp('🔐 Войти через FunID', url)]))
+        }
         else if (isOwner(id)) result = (await webLogin.check()).join('\n')
         else {
           result = (await webLogin.status(key === 'web_status' ? undefined : key)).join('\n')
@@ -533,7 +540,7 @@ function createTelegram (cfg, mc) {
         console.error('[tg-web] browser:', e.name)
         result = isOwner(id) ? 'Не удалось открыть сайт. Проверь доступность Chrome или удалённого браузера.' : 'Состояние сайта пока недоступно.'
       }
-      return reply(result + (isOwner(id) && cfg.webViewUrl ? `\n${cfg.webViewUrl}` : ''))
+      return reply(result)
     }
     if (c?.type === 'web_grant' || c?.type === 'web_revoke') {
       if (!isOwner(id)) return
@@ -742,7 +749,7 @@ function createTelegram (cfg, mc) {
   mc.on('kicked', reason => send(`❌ Меня выкинуло с сервера.\nПричина: ${reason}`, Markup.inlineKeyboard([Markup.button.callback('🔄 Перезайти', 'reconnect')])))
   mc.on('stopped', () => send('Вышел с сервера.', Markup.inlineKeyboard([Markup.button.callback('🔄 Зайти снова', 'reconnect')])))
   tg.catch(err => console.error('[tg] error:', err))
-  return { tg, send, launch: (...args) => tg.launch(...args), stop: signal => tg.stop(signal), close: () => { clearInterval(liveMenuTimer); liveMenus.clear(); return webLogin.close() } }
+  return { tg, send, launch: (...args) => tg.launch(...args), stop: signal => tg.stop(signal), close: () => { clearInterval(liveMenuTimer); liveMenus.clear(); webLoginPortal.close(); return webLogin.close() } }
 }
 
 module.exports = { createTelegram, reportRustDeskCheck }

@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Вход в FunID</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <style>
+    * { box-sizing: border-box; }
+    body { font: 15px system-ui, sans-serif; margin: 0; padding: 12px; color: var(--tg-theme-text-color, #e9edf4); background: var(--tg-theme-bg-color, #17212b); }
+    header { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 10px; }
+    h1 { font-size: 19px; margin: 0; }
+    #status { font-size: 13px; color: var(--tg-theme-hint-color, #a6b0bd); min-height: 20px; margin: 6px 0; }
+    #frame { width: 100%; height: auto; display: block; border-radius: 6px; background: #080b10; cursor: pointer; touch-action: manipulation; }
+    .row { display: flex; gap: 6px; margin-top: 9px; flex-wrap: wrap; }
+    button, input { font: inherit; border: 0; border-radius: 8px; padding: 10px; min-height: 42px; }
+    button { color: var(--tg-theme-button-text-color, #fff); background: var(--tg-theme-button-color, #2481cc); cursor: pointer; }
+    button:disabled { opacity: .5; cursor: default; }
+    input { min-width: 90px; flex: 1; background: var(--tg-theme-secondary-bg-color, #233140); color: inherit; }
+    .key { flex: 1; background: var(--tg-theme-secondary-bg-color, #233140); color: inherit; }
+  </style>
+</head>
+<body>
+  <header><h1 id="title">Вход в FunID</h1><button id="save" disabled>Сохранить сессию</button></header>
+  <div id="origin"></div>
+  <div id="status" role="status">Открываю браузер…</div>
+  <img id="frame" alt="Окно авторизации" hidden>
+  <div class="row">
+    <input id="text" type="password" placeholder="Ввод в выбранное поле" autocomplete="off" autocapitalize="off" spellcheck="false">
+    <button id="type">Ввести</button>
+  </div>
+  <div class="row">
+    <button class="key" data-key="Backspace">⌫</button><button class="key" data-key="Tab">Tab</button><button class="key" data-key="Enter">Enter ↵</button><button class="key" data-scroll="-400">↑</button><button class="key" data-scroll="400">↓</button>
+  </div>
+  <script>
+    const app = window.Telegram?.WebApp
+    const site = new URLSearchParams(location.search).get('site')
+    const frame = document.getElementById('frame')
+    const status = document.getElementById('status')
+    const input = document.getElementById('text')
+    const save = document.getElementById('save')
+    let active = false, busy = false, pictureUrl
+    document.getElementById('title').textContent = site === 'tink' ? 'Вход в Tink' : 'Вход в Dash'
+    app?.ready()
+    app?.expand()
+
+    async function request (action, data = {}) {
+      const res = await fetch('/web-login/api', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'tma ' + (app?.initData || '') },
+        body: JSON.stringify({ site, action, ...data }), cache: 'no-store'
+      })
+      if (!res.ok) throw new Error((await res.json()).error || 'Ошибка браузера')
+      return res
+    }
+    async function refresh () {
+      if (!active) return
+      if (!busy) {
+        busy = true
+        try {
+          const response = await request('frame')
+          document.getElementById('origin').textContent = response.headers.get('X-Login-Origin') || ''
+          const blob = await response.blob()
+          const next = URL.createObjectURL(blob)
+          if (pictureUrl) URL.revokeObjectURL(pictureUrl)
+          pictureUrl = next
+          frame.src = next
+          frame.hidden = false
+        } catch (error) { status.textContent = error.message }
+        finally { busy = false }
+      }
+      if (active) setTimeout(refresh, 350)
+    }
+    async function act (action, data) {
+      if (!active) return
+      try { return await (await request(action, data)).json() }
+      catch (error) { status.textContent = error.message }
+    }
+    frame.addEventListener('click', event => {
+      const rect = frame.getBoundingClientRect()
+      act('click', { x: (event.clientX - rect.left) * frame.naturalWidth / rect.width, y: (event.clientY - rect.top) * frame.naturalHeight / rect.height })
+    })
+    frame.addEventListener('wheel', event => { event.preventDefault(); act('scroll', { delta: event.deltaY }) }, { passive: false })
+    document.getElementById('type').addEventListener('click', () => {
+      const text = input.value
+      input.value = ''
+      if (text) act('text', { text })
+    })
+    input.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); document.getElementById('type').click() } })
+    for (const button of document.querySelectorAll('[data-key]')) button.addEventListener('click', () => act('key', { key: button.dataset.key }))
+    for (const button of document.querySelectorAll('[data-scroll]')) button.addEventListener('click', () => act('scroll', { delta: Number(button.dataset.scroll) }))
+    save.addEventListener('click', async () => {
+      save.disabled = true
+      const result = await act('save')
+      if (result?.message) { active = false; status.textContent = result.message; frame.hidden = true; app?.close() }
+      else save.disabled = false
+    })
+    async function start () {
+      if (!app?.initData) { status.textContent = 'Открой окно кнопкой в личном диалоге с ботом.'; return }
+      try {
+        await request('open', { width: Math.min(1100, Math.max(360, innerWidth - 24)), height: Math.max(480, Math.min(850, innerHeight - 155)) })
+        active = true
+        save.disabled = false
+        status.textContent = 'Войди через FunID, затем нажми «Сохранить сессию».'
+        refresh()
+      } catch (error) { status.textContent = error.message }
+    }
+    start()
+  </script>
+</body>
+</html>
