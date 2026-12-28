@@ -26,9 +26,18 @@ async function main () {
       await terminal.question('После успешного входа в ОБЕ панели нажми Enter здесь. ')
       const pending = []
       for (const [name, site] of Object.entries(SITES)) {
-        const page = pages.get(name)
-        if (page.isClosed() || new URL(page.url()).origin !== site.origin || await page.getByText(site.login, { exact: true }).isVisible()) {
-          pending.push(site.label)
+        // FunID may open the authenticated panel in a new tab.
+        const candidates = context.pages().filter(page => !page.isClosed() && new URL(page.url()).origin === site.origin)
+        let opened = false
+        for (const page of candidates) {
+          if (!await page.getByText(site.login, { exact: true }).isVisible()) {
+            opened = true
+            break
+          }
+        }
+        if (!opened) {
+          const origin = pages.get(name).isClosed() ? 'вкладка закрыта' : new URL(pages.get(name).url()).origin
+          pending.push(`${site.label} (${origin})`)
         }
       }
       if (pending.length) {
